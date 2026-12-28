@@ -140,6 +140,21 @@ export default function App() {
       window.removeEventListener('resize', update)
     }
   }, [])
+
+  // Safari only recalculates its toolbar / dvh metrics in response to an actual
+  // scroll gesture. This page has no scrollable content of its own (dragging the
+  // artwork doesn't scroll the page), so that gesture never naturally happens and
+  // Safari's chrome can stay expanded indefinitely. Create a 1px scrollable nudge
+  // once on mount so it settles on the currently-visible height immediately.
+  useEffect(() => {
+    const original = document.body.style.height
+    document.body.style.height = `${window.innerHeight + 1}px`
+    window.scrollTo(0, 1)
+    requestAnimationFrame(() => {
+      window.scrollTo(0, 0)
+      document.body.style.height = original
+    })
+  }, [])
   const [rendering, setRendering] = useState(false)
   const [paused, setPaused] = useState(false)
   const [failed, setFailed] = useState<ReadonlySet<number>>(() => new Set())
