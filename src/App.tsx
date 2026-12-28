@@ -18,8 +18,8 @@ const logoParts = [
 function EventOverlay() {
   const [logoFailed, setLogoFailed] = useState(false)
   return (
-    <header className="pointer-events-none fixed inset-x-0 top-0 z-10 flex items-start justify-between gap-2 p-[clamp(12px,3.5vw,40px)] text-black">
-      <div className="min-w-0 max-w-[24rem] bg-white px-1.5 py-1 font-mono text-sm leading-[1.12] tracking-[-0.035em] uppercase">
+    <header className="pointer-events-none relative z-10 grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 px-[clamp(12px,3.5vw,40px)] pt-[max(clamp(12px,3.5vw,40px),env(safe-area-inset-top))] pb-2 text-black [@media(min-width:640px)_and_(min-height:600px)]:absolute [@media(min-width:640px)_and_(min-height:600px)]:inset-x-0 [@media(min-width:640px)_and_(min-height:600px)]:top-0">
+      <div className="w-fit max-w-full bg-white px-1.5 py-1 font-mono text-sm leading-[1.12] tracking-[-0.035em] uppercase">
         <time dateTime="2027-01-03T20:00">03/01/2027&nbsp; 20:00</time>
         <div>
           <a
@@ -34,8 +34,8 @@ function EventOverlay() {
         </div>
         <p>PLEASE LET ME KNOW IF YOU CAN&apos;T MAKE IT.</p>
       </div>
-      <div className="w-[clamp(66px,9vw,108px)] shrink-0 bg-[#222] px-2 py-1.5" data-node-id="591:669">
-        <div role="img" aria-label="EAH logo" className="relative aspect-[1024/354]">
+      <div className="mt-1 w-[clamp(54px,10vw,92px)]" data-node-id="591:669">
+        <div role="img" aria-label="EAH logo" className="relative aspect-[1024/354] [filter:drop-shadow(0_0_0.7px_#222)_drop-shadow(0_1px_1px_#222b)]">
           {logoFailed ? (
             <span aria-hidden="true" className="absolute inset-0 grid place-items-center font-mono text-xs text-white">EAH</span>
           ) : logoParts.map(({ file, node, slot }) => (
@@ -75,14 +75,14 @@ export default function App() {
   const fallback = [index, ...artwork.keys()].find((i) => !failed.has(i))
   const current = artwork[fallback ?? index]
 
-  return (<>
+  return (<div className="relative grid h-dvh grid-rows-[auto_minmax(0,1fr)] overflow-hidden bg-white">
     <EventOverlay />
     <main
       ref={stage}
       tabIndex={0}
       aria-label="EN30 ticket artwork"
       aria-describedby="artwork-instructions"
-      className="fixed inset-0 isolate touch-none cursor-grab select-none overflow-hidden bg-white outline-none active:cursor-grabbing focus-visible:outline-solid focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-black"
+      className="relative isolate min-h-0 min-w-0 touch-none cursor-grab select-none overflow-hidden bg-white outline-none active:cursor-grabbing focus-visible:outline-solid focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-black [@media(min-width:640px)_and_(min-height:600px)]:absolute [@media(min-width:640px)_and_(min-height:600px)]:inset-0"
     >
       <p id="artwork-instructions" className="sr-only">
         BBVA. Su juventud ha caducado. EN30 Sin Retorno. 03/01/2027, 20:00:00.
@@ -107,6 +107,6 @@ export default function App() {
         className={`pointer-events-none absolute inset-0 block size-full ${rendering ? '' : 'invisible'}`}
       />
     </main>
-  </>
+  </div>
   )
 }

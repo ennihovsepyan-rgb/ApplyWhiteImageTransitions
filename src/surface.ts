@@ -47,11 +47,14 @@ uniform float uTension;
 uniform float uPull;
 uniform float uProgress;
 
-vec3 printSample(sampler2D sheet, vec2 fit, vec2 point) {
+vec3 printSample(sampler2D sheet, vec2 fit, vec2 point, float motion) {
   vec2 uv = (point - 0.5) / fit + 0.5;
-  vec4 ink = texture(sheet, uv);
+  // Defocus the lateral margins without affecting the center or the original texture.
+  float side = min(uv.x, 1.0 - uv.x);
+  float mist = 1.0 - smoothstep(0.0, mix(0.09, 0.21, motion), side);
+  vec4 ink = texture(sheet, uv, mist * mix(2.0, 4.3, motion));
   if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) return vec3(1.0);
-  return mix(vec3(1.0), ink.rgb, ink.a);
+  return mix(vec3(1.0), ink.rgb, ink.a * (1.0 - mist));
 }
 
 vec3 paperLight(vec3 ink, float exposure) {
@@ -81,7 +84,7 @@ float density(sampler2D sheet, vec2 uv, vec2 fit) {
 void main() {
   float progress = uProgress;
   if (progress == 0.0 && uPresence == 0.0 && uTension == 0.0 && uPull == 0.0) {
-    color = vec4(printSample(uFront, uFrontFit, vUv), 1.0);
+    color = vec4(printSample(uFront, uFrontFit, vUv, 0.0), 1.0);
     return;
   }
   float travel = 4.0 * progress * (1.0 - progress);
@@ -115,7 +118,7 @@ void main() {
 
   if (progress <= 0.0) {
     float coverage = paperEdge(q, uFrontFit, margin, motion, 0.0);
-    color = vec4(mix(vec3(1.0), paperLight(printSample(uFront, uFrontFit, q), pointerLight), coverage), 1.0);
+    color = vec4(mix(vec3(1.0), paperLight(printSample(uFront, uFrontFit, q, motion), pointerLight), coverage), 1.0);
   } else {
     float frontWeight = paperEdge(outgoing, uFrontFit, margin, motion, -0.10 * travel)
                        * (1.0 - smoothstep(0.32, 1.0, progress));
@@ -123,8 +126,8 @@ void main() {
                       * smoothstep(0.0, 0.68, progress);
     float coverage = 1.0 - (1.0 - frontWeight) * (1.0 - backWeight);
     float whiteLift = pointerLight + travel * (0.16 + 0.32 * (1.0 - coverage));
-    vec3 front = printSample(uFront, uFrontFit, outgoing);
-    vec3 back = printSample(uBack, uBackFit, incoming);
+    vec3 front = printSample(uFront, uFrontFit, outgoing, motion);
+    vec3 back = printSample(uBack, uBackFit, incoming, motion);
     vec3 image = (frontWeight * front + backWeight * back) / max(0.0001, frontWeight + backWeight);
     color = vec4(mix(vec3(1.0), paperLight(image, whiteLift), coverage), 1.0);
   }
