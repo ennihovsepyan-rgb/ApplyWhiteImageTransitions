@@ -123,23 +123,29 @@ vec3 paperLight(vec3 ink, float exposure) {
   return 1.0 - (1.0 - ink) * (1.0 - clamp(exposure * highlight, 0.0, 1.0));
 }
 
-// sweep: true for the cross-fade transition calls, where point has been offset by the
-// (always horizontal) sweep and the edge/radial axis must stay horizontal-sweep-correct
-// regardless of which axis a given device extends content on — otherwise, on a device
-// that extends vertically (portrait/mobile), this flipped to the content-fit axis and
-// opened a gap where neither print had coverage, seen as a white vertical seam.
+// sweep: true for the cross-fade transition calls (point has been offset by the sweep).
+// On a device with no horizontal compression (fit.x >= fit.y — it instead extends
+// content vertically, e.g. a portrait/mobile viewport), there is no real edge on the X
+// axis for the spatial gate below to protect: without compression, the sweep offset
+// alone pushes distanceToEdge negative well before the temporal fade in frontWeight/
+// backWeight has caught up, opening a gap with coverage from neither print — seen as a
+// white vertical seam. Skip the spatial gate in exactly that case and let the temporal
+// terms alone carry the fade; every other case (desktop's transitions, and the static
+// per-image vignette used at rest on any device) is unchanged.
 float paperEdge(vec2 point, vec2 fit, float width, float motion, float lean, bool sweep) {
   vec2 uv = (point - 0.5) / fit + 0.5;
-  bool extendX = sweep || fit.x < fit.y;
+  bool extendX = fit.x < fit.y;
+  bool skipSpatialGate = sweep && !extendX;
   float distanceToEdge = extendX ? min(uv.y, 1.0 - uv.y) : min(uv.x, 1.0 - uv.x);
-  if (distanceToEdge < 0.0) return 0.0;
+  if (!skipSpatialGate && distanceToEdge < 0.0) return 0.0;
   float radial = extendX
     ? length(vec2((uv.y - 0.5) * 0.82, (point.x - 0.5 - lean) * 0.72))
     : length(vec2((uv.x - 0.5 - lean) * 0.82, (point.y - 0.5) * 0.72));
   // A wider, gentler falloff than a tight ellipse avoids a hard-edged band where
   // the vignette crosses high-contrast print content (e.g. dark hair near the frame edge).
   float vignette = 1.0 - smoothstep(0.32, 0.9, radial);
-  return mix(1.0, smoothstep(0.0, width, distanceToEdge) * vignette, motion);
+  float edgeFactor = skipSpatialGate ? 1.0 : smoothstep(0.0, width, distanceToEdge);
+  return mix(1.0, edgeFactor * vignette, motion);
 }
 
 float density(sampler2D sheet, vec2 point, vec2 fit) {
