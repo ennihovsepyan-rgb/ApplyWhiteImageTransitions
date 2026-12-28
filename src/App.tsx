@@ -120,25 +120,7 @@ export default function App() {
   const stage = useRef<HTMLElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
   const surface = useRef<ReturnType<typeof mountSurface> | null>(null)
-  const [viewportHeight, setViewportHeight] = useState<number | null>(null)
   const [index, setIndex] = useState(0)
-
-  // iOS Safari can report `100dvh` using the chrome-hidden (large) viewport on first
-  // paint, only correcting once something forces a recalculation. Measure the real,
-  // currently visible height directly and keep it in sync as Safari's toolbars show
-  // or hide, so the page never sits taller than what is actually on screen.
-  useEffect(() => {
-    const update = () => setViewportHeight(window.visualViewport?.height ?? window.innerHeight)
-    update()
-    window.visualViewport?.addEventListener('resize', update)
-    window.visualViewport?.addEventListener('scroll', update)
-    window.addEventListener('resize', update)
-    return () => {
-      window.visualViewport?.removeEventListener('resize', update)
-      window.visualViewport?.removeEventListener('scroll', update)
-      window.removeEventListener('resize', update)
-    }
-  }, [])
   const [announcement, setAnnouncement] = useState('')
   const [rendering, setRendering] = useState(false)
   const [paused, setPaused] = useState(false)
@@ -161,10 +143,7 @@ export default function App() {
   const fallback = [index, ...artwork.keys()].find((i) => !failed.has(i))
   const current = artwork[fallback ?? index]
 
-  return (<div
-    className="relative isolate h-dvh w-full bg-white"
-    style={viewportHeight ? { height: `${viewportHeight}px` } : undefined}
-  >
+  return (<div className="relative isolate h-dvh w-full bg-white">
     <EventOverlay />
     <main
       id="ticket-artwork"
