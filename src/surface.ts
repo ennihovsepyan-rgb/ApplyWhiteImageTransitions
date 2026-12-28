@@ -123,9 +123,14 @@ vec3 paperLight(vec3 ink, float exposure) {
   return 1.0 - (1.0 - ink) * (1.0 - clamp(exposure * highlight, 0.0, 1.0));
 }
 
-float paperEdge(vec2 point, vec2 fit, float width, float motion, float lean) {
+// sweep: true for the cross-fade transition calls, where point has been offset by the
+// (always horizontal) sweep and the edge/radial axis must stay horizontal-sweep-correct
+// regardless of which axis a given device extends content on — otherwise, on a device
+// that extends vertically (portrait/mobile), this flipped to the content-fit axis and
+// opened a gap where neither print had coverage, seen as a white vertical seam.
+float paperEdge(vec2 point, vec2 fit, float width, float motion, float lean, bool sweep) {
   vec2 uv = (point - 0.5) / fit + 0.5;
-  bool extendX = fit.x < fit.y;
+  bool extendX = sweep || fit.x < fit.y;
   float distanceToEdge = extendX ? min(uv.y, 1.0 - uv.y) : min(uv.x, 1.0 - uv.x);
   if (distanceToEdge < 0.0) return 0.0;
   float radial = extendX
@@ -192,14 +197,14 @@ void main() {
   float pointerLight = lens * (0.08 * uPresence + 0.08 * uPull);
 
   if (progress <= 0.0) {
-    float coverage = mix(1.0, paperEdge(q, uFrontFit, margin, motion, 0.0), light);
+    float coverage = mix(1.0, paperEdge(q, uFrontFit, margin, motion, 0.0, false), light);
     vec3 paper = printSample(uFront, uFrontFit, q, motion, light);
     color = vec4(applyGrain(mix(vec3(1.0), paperLight(paper, pointerLight * light), coverage), uv), 1.0);
     return;
   }
-  float frontWeight = paperEdge(outgoing, uFrontFit, margin, motion, -0.10 * travel)
+  float frontWeight = paperEdge(outgoing, uFrontFit, margin, motion, -0.10 * travel, true)
                     * (1.0 - smoothstep(0.32, 1.0, progress));
-  float backWeight = paperEdge(incoming, uBackFit, margin, motion, 0.10 * travel)
+  float backWeight = paperEdge(incoming, uBackFit, margin, motion, 0.10 * travel, true)
                    * smoothstep(0.0, 0.68, progress);
   float coverage = 1.0 - (1.0 - frontWeight) * (1.0 - backWeight);
   float whiteLift = (pointerLight + travel * (0.16 + 0.32 * (1.0 - coverage))) * light;
