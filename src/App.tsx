@@ -191,9 +191,8 @@ function EventOverlay() {
     <header className="pointer-events-none absolute inset-x-0 top-0 z-20 grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-[0.65em] pr-[max(clamp(14px,5vw,32px),env(safe-area-inset-right))] pl-[max(clamp(14px,5vw,32px),env(safe-area-inset-left))] pt-[max(clamp(14px,5vw,32px),env(safe-area-inset-top))] font-mono text-[clamp(9px,2.45vw,12px)] leading-[0.98] font-normal tracking-[-0.025em] text-white uppercase mix-blend-difference">
       {storyOpen ? (
         <section ref={story} id="ticket-story" aria-label="Ticket design story" className="col-span-2 col-start-1 row-start-1 min-w-0">
-          <p className="before:float-right before:h-[1lh] before:w-13 before:content-['']">My phone was stolen. I spent half the year in Spanish banks. One of them handed me a ticket numbered EN32.</p>
-          <p>I corrected the number.</p>
-          <p>Apparently, it&apos;s finally my turn.</p>
+          <p className="before:float-right before:h-[1lh] before:w-13 before:content-['']">My phone was stolen. I spent half the year in Spanish banks. One of them handed me a ticket numbered EN30.</p>
+          <p>I took it as a sign.</p>
         </section>
       ) : (
       <>
