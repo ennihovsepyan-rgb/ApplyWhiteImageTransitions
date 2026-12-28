@@ -31,18 +31,19 @@ function DebugOverlay({ surfaceRef }: { surfaceRef: React.RefObject<ReturnType<t
   // Real velocity (VX/VY) is derived from the actual elapsed time and distance
   // between consecutive samples, never fabricated.
   useEffect(() => {
-    // Only show the crosshair while interacting with the animated stage itself,
-    // never over the header/footer UI (logo, story toggle, RSVP link, playback
-    // controls) — tapping those should hide it instead of relocating it there.
+    // Only show the crosshair while a finger/button is actually down on the
+    // animated stage itself — never on idle hover, never over header/footer UI,
+    // never during automatic drift — and hide it the instant it's released.
     const onStage = (target: EventTarget | null) =>
       target instanceof Element && Boolean(target.closest('#ticket-artwork'))
-    const sample = (x: number, y: number, target: EventTarget | null) => {
-      if (!onStage(target)) {
-        last.current = null
-        velocity.current = { vx: 0, vy: 0 }
-        setPointer(null)
-        return
-      }
+    const down = { active: false }
+    const hide = () => {
+      down.active = false
+      last.current = null
+      velocity.current = { vx: 0, vy: 0 }
+      setPointer(null)
+    }
+    const sample = (x: number, y: number) => {
       const t = performance.now()
       const prev = last.current
       if (prev) {
@@ -52,20 +53,41 @@ function DebugOverlay({ surfaceRef }: { surfaceRef: React.RefObject<ReturnType<t
       last.current = { x, y, t }
       setPointer({ x, y })
     }
-    const fromPointer = (event: PointerEvent) => sample(event.clientX, event.clientY, event.target)
-    const fromTouch = (event: TouchEvent) => {
-      const touch = event.touches[0] ?? event.changedTouches[0]
-      if (touch) sample(touch.clientX, touch.clientY, event.target)
+    const start = (x: number, y: number, target: EventTarget | null) => {
+      if (!onStage(target)) return
+      down.active = true
+      sample(x, y)
     }
-    window.addEventListener('pointermove', fromPointer, { passive: true, capture: true })
-    window.addEventListener('pointerdown', fromPointer, { passive: true, capture: true })
-    window.addEventListener('touchstart', fromTouch, { passive: true, capture: true })
-    window.addEventListener('touchmove', fromTouch, { passive: true, capture: true })
+    const move = (x: number, y: number) => {
+      if (down.active) sample(x, y)
+    }
+    const pointerDown = (event: PointerEvent) => start(event.clientX, event.clientY, event.target)
+    const pointerMove = (event: PointerEvent) => move(event.clientX, event.clientY)
+    const touchStart = (event: TouchEvent) => {
+      const touch = event.touches[0]
+      if (touch) start(touch.clientX, touch.clientY, event.target)
+    }
+    const touchMove = (event: TouchEvent) => {
+      const touch = event.touches[0]
+      if (touch) move(touch.clientX, touch.clientY)
+    }
+    window.addEventListener('pointerdown', pointerDown, { passive: true, capture: true })
+    window.addEventListener('pointermove', pointerMove, { passive: true, capture: true })
+    window.addEventListener('touchstart', touchStart, { passive: true, capture: true })
+    window.addEventListener('touchmove', touchMove, { passive: true, capture: true })
+    window.addEventListener('pointerup', hide, { passive: true, capture: true })
+    window.addEventListener('pointercancel', hide, { passive: true, capture: true })
+    window.addEventListener('touchend', hide, { passive: true, capture: true })
+    window.addEventListener('touchcancel', hide, { passive: true, capture: true })
     return () => {
-      window.removeEventListener('pointermove', fromPointer, true)
-      window.removeEventListener('pointerdown', fromPointer, true)
-      window.removeEventListener('touchstart', fromTouch, true)
-      window.removeEventListener('touchmove', fromTouch, true)
+      window.removeEventListener('pointerdown', pointerDown, true)
+      window.removeEventListener('pointermove', pointerMove, true)
+      window.removeEventListener('touchstart', touchStart, true)
+      window.removeEventListener('touchmove', touchMove, true)
+      window.removeEventListener('pointerup', hide, true)
+      window.removeEventListener('pointercancel', hide, true)
+      window.removeEventListener('touchend', hide, true)
+      window.removeEventListener('touchcancel', hide, true)
     }
   }, [])
 
