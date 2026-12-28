@@ -1,0 +1,9 @@
+# Artwork and rendering
+
+`src/App.tsx` lists the complete PNG textures in the order of Figma's **Ticket fast loop** (`576:3`). Its five artwork states correspond to the five selected source compositions; the loop isn't a separate sixth artwork. The layered portrait is a flattened Figma export so its overlay blends and print corrections stay baked in. The other four states are the original, already-flattened Figma image assets.
+
+To update the artwork, export the complete composition as a PNG and replace its file in `public/assets/`, or add it there and edit the list in `src/App.tsx`. The surface retains the centered 900 × 1027 Figma frame; textures of other proportions fit inside it without stretching. Update `frameRatio` in `src/surface.ts` if the source frame itself changes. Keep at least one composition in the list.
+
+Drag, swipe, scroll, or use the arrow keys to scrub the states. The order comes from the Figma loop; its original automatic 400 ms playback is intentionally not run so the artwork stays still at rest. Reduced-motion mode switches states without deformation or interpolation. A proportional static image remains available if WebGL is unavailable.
+
+The reference's public client uses Three.js r161, an orthographic artwork pass into a render target, and a fullscreen shader pass for UV distortion and compositing. Its visible horizontal motion follows an eased drag offset fed by mouse/touch and, in the audio experience, playback. No wheel handler was found in the inspected scene bundles. This project's native WebGL 2 implementation borrows the separation of motion state from texture sampling, not the reference shader code, imagery, audio, or UI. It uses one tessellated print with pointer-local deflection, perspective, and velocity-dependent bend. Both textures share the moving surface during a transition; no color effects are applied to settled artwork.
