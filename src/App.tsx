@@ -16,10 +16,8 @@ const logoParts = [
 ]
 
 function DebugOverlay() {
-  const [info, setInfo] = useState('')
   const [pointer, setPointer] = useState<{ x: number; y: number } | null>(null)
   const [barHeight, setBarHeight] = useState(0)
-  const safeBottomProbe = useRef<HTMLDivElement>(null)
   const bar = useRef<HTMLDivElement>(null)
 
   // A visible crosshair that follows the actual finger/mouse position, with live
@@ -46,38 +44,22 @@ function DebugOverlay() {
   }, [])
 
   useEffect(() => {
-    const update = () => {
-      const safeBottom = safeBottomProbe.current?.getBoundingClientRect().height
-      setInfo(`h:${window.innerHeight} scr:${window.screen.height} scrAvail:${window.screen.availHeight} safeB:${safeBottom ?? 'n/a'}`)
-      setBarHeight(bar.current?.getBoundingClientRect().height ?? 0)
-    }
-    update()
-    const id = window.setInterval(update, 500)
-    window.visualViewport?.addEventListener('resize', update)
-    window.addEventListener('resize', update)
-    window.addEventListener('scroll', update)
-    return () => {
-      clearInterval(id)
-      window.visualViewport?.removeEventListener('resize', update)
-      window.removeEventListener('resize', update)
-      window.removeEventListener('scroll', update)
-    }
+    setBarHeight(bar.current?.getBoundingClientRect().height ?? 0)
   }, [])
   const coords = pointer ? `x:${Math.round(pointer.x)} y:${Math.round(pointer.y)}` : 'x:- y:-'
   return (
     <>
-      <div ref={safeBottomProbe} aria-hidden="true" className="pointer-events-none fixed bottom-0 left-0 w-px opacity-0" style={{ height: 'env(safe-area-inset-bottom)' }} />
       <div
         ref={bar}
         aria-hidden="true"
-        className="pointer-events-none fixed inset-x-0 top-0 z-50 overflow-hidden whitespace-pre bg-yellow-300 px-1 font-mono text-[9px] leading-[14px] text-black"
+        className="pointer-events-none fixed inset-x-0 top-0 z-50 overflow-hidden whitespace-nowrap bg-yellow-300 px-1 font-mono text-[9px] leading-[14px] text-black"
       >
-        {info}{'\n'}{coords}
+        {coords}
       </div>
       {pointer && (
         <>
-          <div aria-hidden="true" className="pointer-events-none fixed z-50 inset-x-0 h-px bg-black/40" style={{ top: pointer.y }} />
-          <div aria-hidden="true" className="pointer-events-none fixed z-50 w-px bg-black/40" style={{ left: pointer.x, top: barHeight, bottom: 0 }} />
+          <div aria-hidden="true" className="pointer-events-none fixed z-50 inset-x-0 h-px bg-black/35" style={{ top: pointer.y }} />
+          <div aria-hidden="true" className="pointer-events-none fixed z-50 w-px bg-black/35" style={{ left: pointer.x, top: barHeight, bottom: 0 }} />
           <div
             aria-hidden="true"
             className="pointer-events-none fixed z-50 text-[11px] leading-none text-black/70"
