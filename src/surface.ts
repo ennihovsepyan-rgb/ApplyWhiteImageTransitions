@@ -59,8 +59,10 @@ vec3 edgeTexture(sampler2D sheet, vec2 uv, float lod) {
   vec2 sampleUV = anchor + develop * vec2(drift, direction * (0.018 + broad * 0.05));
   vec3 sampled = onPaper(textureLod(sheet, sampleUV, mix(lod, 7.0, develop)));
   vec3 tone = onPaper(textureLod(sheet, vec2(0.5, anchor.y + direction * 0.036), 9.0));
-  float variation = 0.018 + 0.12 * (1.0 - dot(tone, vec3(0.299, 0.587, 0.114)));
-  float grain = (cloud(grainUV * 240.0) - 0.5) * 0.022 + (fine - 0.5) * variation;
+  // A floor on top of the tone-driven term, so a near-blank margin (common above/below a
+  // portrait photo) still reads as worked paper instead of flat color once extended.
+  float variation = 0.04 + 0.12 * (1.0 - dot(tone, vec3(0.299, 0.587, 0.114)));
+  float grain = (cloud(grainUV * 240.0) - 0.5) * 0.04 + (fine - 0.5) * variation;
   return clamp(mix(sampled, tone, develop * (0.35 + broad * 0.32)) + develop * grain, 0.0, 1.0);
 }
 
