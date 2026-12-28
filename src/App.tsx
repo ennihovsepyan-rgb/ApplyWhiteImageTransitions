@@ -17,7 +17,22 @@ const logoParts = [
 
 function DebugOverlay() {
   const [info, setInfo] = useState('')
+  const [pointer, setPointer] = useState<{ x: number; y: number } | null>(null)
   const safeBottomProbe = useRef<HTMLDivElement>(null)
+
+  // A visible crosshair that follows the actual finger/mouse position, with live
+  // coordinates, so it's possible to see exactly where a touch lands relative to
+  // the measured boundary instead of only reading numbers after the fact.
+  useEffect(() => {
+    const move = (event: PointerEvent) => setPointer({ x: event.clientX, y: event.clientY })
+    window.addEventListener('pointermove', move, { passive: true })
+    window.addEventListener('pointerdown', move, { passive: true })
+    return () => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerdown', move)
+    }
+  }, [])
+
   useEffect(() => {
     const rect = (el: Element | null) => {
       if (!el) return 'n/a'
@@ -29,8 +44,8 @@ function DebugOverlay() {
       const root = document.getElementById('app-root')
       const footer = document.getElementById('app-footer')
       setInfo(
-        `h:${window.innerHeight} safeB:${safeBottom ?? 'n/a'} ` +
-        `html:${rect(document.documentElement)} body:${rect(document.body)} root:${rect(root)} footer:${rect(footer)}`
+        `h:${window.innerHeight} scr:${window.screen.height} scrAvail:${window.screen.availHeight} safeB:${safeBottom ?? 'n/a'} ` +
+        `html:${rect(document.documentElement)} root:${rect(root)} footer:${rect(footer)}`
       )
     }
     update()
@@ -54,6 +69,18 @@ function DebugOverlay() {
       >
         {info}
       </div>
+      {pointer && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none fixed z-50"
+          style={{ left: pointer.x, top: pointer.y, transform: 'translate(-50%, -50%)' }}
+        >
+          <div className="text-center text-base leading-none text-red-600">+</div>
+          <div className="mt-0.5 whitespace-nowrap rounded bg-black/70 px-1 font-mono text-[9px] leading-tight text-white">
+            {Math.round(pointer.x)}, {Math.round(pointer.y)}
+          </div>
+        </div>
+      )}
     </>
   )
 }
