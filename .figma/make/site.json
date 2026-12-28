@@ -1,11 +1,11 @@
 {
-  "title": "EN30 — Sin Retorno",
-  "description": "You're invited to EN30 — Sin Retorno at BACKYARD, 03/01/2027 at 20:00. Please RSVP if you can't make it.",
+  "title": "EN30 — SIN RETORNO",
+  "description": "My phone was stolen. I spent half the year in Spanish banks. One of them handed me a ticket numbered EN30. I took it as a sign.",
   "language": "en",
   "icons": {
-    "icon": "/favicon.png"
+    "icon": "https://en-30.vercel.app/favicon.png"
   },
   "openGraph": {
-    "image": "https://en-30.vercel.app/assets/559-179.png"
+    "image": "https://en-30.vercel.app/assets/og-image.png"
   }
 }
