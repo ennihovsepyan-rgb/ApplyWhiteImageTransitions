@@ -1,42 +1,11 @@
 const vertex = `#version 300 es
 in vec2 aPoint;
 out vec2 vUv;
-uniform vec2 uFit;
-uniform vec2 uPointer;
-uniform vec2 uFrame;
-uniform float uPresence;
-uniform float uTension;
-uniform float uPull;
-uniform float uProgress;
+uniform float uHeightScale;
 
 void main() {
-  vec2 p = aPoint;
-  vUv = vec2(p.x, -p.y) * 0.5 + 0.5;
-
-  vec2 d = (p - uPointer) * uFrame;
-  float field = exp(-dot(d, d) * 3.1);
-  float interior = (1.0 - p.x * p.x) * (1.0 - p.y * p.y);
-  // Keep the center flat; only the outer bands deform.
-  float flex = smoothstep(0.58, 0.94, abs(p.x));
-  float travel = 4.0 * uProgress * (1.0 - uProgress);
-  float z = field * interior * (0.15 * uPresence + 0.26 * uPull);
-  z += travel * interior * (0.07 + 0.09 * sin(p.x * 2.1 + p.y * 0.8));
-  z += uTension * sin(p.x * 1.8 + p.y * 0.9) * interior * 0.19;
-  z *= flex;
-  p += (d * uPresence * -0.12 + vec2(uTension * 0.13, 0.0)) * field * interior * flex;
-
-  // Rotate the entire print about its center; clip-space w supplies perspective.
-  float xTilt = uPointer.y * (0.075 * uPresence + 0.06 * uPull) * flex;
-  float yTilt = (uPointer.x * 0.06 * uPresence + uTension * 0.12) * flex;
-  vec3 q = vec3(p * uFrame, z);
-  q.xz = mat2(cos(yTilt), -sin(yTilt), sin(yTilt), cos(yTilt)) * q.xz;
-  q.yz = mat2(cos(xTilt), sin(xTilt), -sin(xTilt), cos(xTilt)) * q.yz;
-  float w = 1.0 - q.z * 0.42;
-  float inset = 1.0 - flex * (0.022 * uPresence + 0.042 * abs(uTension) + 0.023 * uPull + 0.016 * travel);
-  vec2 projected = q.xy / uFrame * uFit * inset;
-  // Keep the outer columns on the viewport edges while the interior flexes.
-  projected.x = mix(projected.x, aPoint.x * w, smoothstep(0.72, 1.0, abs(aPoint.x)));
-  gl_Position = vec4(projected, 0.0, w);
+  vUv = vec2(aPoint.x, -aPoint.y) * 0.5 + 0.5;
+  gl_Position = vec4(aPoint.x, aPoint.y * uHeightScale, 0.0, 1.0);
 }`
 
 const fragment = `#version 300 es
@@ -60,104 +29,33 @@ vec3 printSample(sampler2D sheet, vec2 fit, vec2 point) {
   return mix(vec3(1.0), ink.rgb, ink.a);
 }
 
-vec3 paperLight(vec3 ink, float exposure) {
-  float luminance = dot(ink, vec3(0.2126, 0.7152, 0.0722));
-  // Highlights lift first; dense printed marks retain more contrast in the moving light.
-  float highlight = mix(0.56, 1.0, smoothstep(0.08, 0.85, luminance));
-  vec3 screened = 1.0 - (1.0 - ink) * (1.0 - clamp(exposure * highlight, 0.0, 1.0));
-  return screened;
-}
-
-float paperEdge(vec2 point, vec2 fit, float width, float motion) {
-  float y = (point.y - 0.5) / fit.y + 0.5;
-  float distanceToEdge = min(y, 1.0 - y);
-  if (distanceToEdge < 0.0) return 0.0;
-  return mix(1.0, smoothstep(0.0, width, distanceToEdge), motion);
-}
-
-float density(sampler2D sheet, vec2 uv, vec2 fit) {
-  // Coarse mip levels follow large tonal features, not individual printed letters.
-  vec2 source = clamp((uv - 0.5) / fit + 0.5, 0.0, 1.0);
-  return 1.0 - dot(textureLod(sheet, source, 6.0).rgb, vec3(0.2126, 0.7152, 0.0722));
-}
-
-float keepInPrint(float origin, float amount) {
-  float room = amount > 0.0 ? 1.0 - origin : origin;
-  return origin + sign(amount) * room * (1.0 - exp(-abs(amount) / max(room, 0.001)));
+vec2 edgeResponse(vec2 point) {
+  float outer = smoothstep(0.34, 0.50, abs(point.x - 0.5));
+  float verticalPin = 4.0 * point.y * (1.0 - point.y);
+  vec2 pointer = vec2(uPointer.x, -uPointer.y) * 0.5 + 0.5;
+  vec2 delta = vUv - pointer;
+  float lens = exp(-dot(delta, delta) * 16.0);
+  float shear = 0.018 * uTension * (2.0 * point.x - 1.0)
+              - delta.y * lens * (0.045 * uPresence + 0.037 * uPull);
+  return point + vec2(0.0, verticalPin * outer * shear);
 }
 
 void main() {
-  float progress = uProgress;
-  if (progress == 0.0 && uPresence == 0.0 && uTension == 0.0 && uPull == 0.0) {
-    color = vec4(printSample(uFront, uFrontFit, vUv), 1.0);
+  // Adjacent prints share one horizontal strip; translation never changes their scale.
+  vec2 outgoing = vUv + vec2(uProgress, 0.0);
+  if (uProgress == 0.0) {
+    color = vec4(printSample(uFront, uFrontFit, edgeResponse(outgoing)), 1.0);
     return;
   }
-  float travel = 4.0 * progress * (1.0 - progress);
-  vec2 uv = vUv;
-  vec2 p = uv - 0.5;
-  float lateral = smoothstep(0.58, 0.94, abs(p.x) * 2.0);
-  float flex = lateral;
-  float holdEdge = smoothstep(0.78, 1.0, abs(p.x) * 2.0);
-  // A shared pan and uniform scale give the print motion without warping its lettering.
-  // Taper only at the frame perimeter so the viewport never opens a side gutter.
-  float pushIn = 0.11 * travel + 0.025 * uPull;
-  vec2 glide = vec2(0.048 * travel + 0.047 * uTension + 0.026 * uPointer.x * uPresence,
-                    -0.032 * travel - 0.019 * uPointer.y * uPresence);
-  vec2 gate = vec2(1.0 - holdEdge, 1.0 - smoothstep(0.76, 1.0, abs(p.y) * 2.0));
-  vec2 movingUv = uv + (glide - p * pushIn) * gate;
-  // The two prints share that motion, but only one is visible at a time in the center.
-  vec3 cleanFront = printSample(uFront, uFrontFit, movingUv);
-  vec3 cleanBack = printSample(uBack, uBackFit, movingUv);
-  vec3 centerPrint = mix(cleanFront, cleanBack, step(0.5, progress));
-  vec2 pointer = vec2(uPointer.x, -uPointer.y) * 0.5 + 0.5;
-  vec2 delta = uv - pointer;
-  float lens = exp(-dot(delta, delta) * 12.0);
-  float interior = 16.0 * uv.x * (1.0 - uv.x) * uv.y * (1.0 - uv.y);
-  float frontInk = density(uFront, uv, uFrontFit);
-  float backInk = density(uBack, uv, uBackFit);
-  float strength = travel * 0.85 + uPresence * 0.31 + uPull * 0.23 + abs(uTension) * 0.14;
-
-  // The moving sheet stretches horizontally and pinches vertically toward its sides.
-  float edge = smoothstep(0.0, 0.52, abs(p.x));
-  vec2 pinned = 1.0 - 4.0 * p * p;
-  vec2 q = movingUv + vec2(p.x * edge * 0.36, -p.y * edge * 0.64) * strength * pinned * flex;
-  float ink = mix(frontInk, backInk, progress);
-  q += interior * lens * uPresence * vec2(-delta.x * 0.16, -delta.y * (0.12 + ink * 0.35)) * flex;
-  q.y += interior * (ink - 0.25) * (travel * 0.14 + abs(uTension) * 0.055) * flex;
-  q.x += interior * uTension * (0.046 + 0.024 * sin(uv.y * 5.2)) * flex;
-
-  // Two proportionally mapped prints move through a shared white field.
-  float sweep = 0.42 * lateral;
-  float bow = sin(p.y * 3.3 + ink * 1.7) * travel * 0.065 * flex;
-  vec2 outgoing = q + vec2(sweep * progress + bow, 0.035 * travel * p.y * flex);
-  vec2 incoming = q - vec2(sweep * (1.0 - progress) - bow, 0.035 * travel * p.y * flex);
-  outgoing.x = keepInPrint(uv.x, (outgoing.x - uv.x) * (1.0 - holdEdge));
-  incoming.x = keepInPrint(uv.x, (incoming.x - uv.x) * (1.0 - holdEdge));
-  float motion = clamp(travel * 0.94 + uPresence * 0.23 + uPull * 0.17 + abs(uTension) * 0.24, 0.0, 1.0);
-  float margin = 0.025 + travel * 0.17 + abs(uTension) * 0.034;
-  float pointerLight = lens * (0.08 * uPresence + 0.08 * uPull);
-
-  if (progress <= 0.0) {
-    float coverage = paperEdge(q, uFrontFit, margin, motion);
-    vec3 edgePrint = mix(vec3(1.0), paperLight(printSample(uFront, uFrontFit, q), pointerLight), coverage);
-    color = vec4(mix(centerPrint, edgePrint, lateral), 1.0);
-  } else {
-    float frontWeight = paperEdge(outgoing, uFrontFit, margin, motion)
-                       * (1.0 - smoothstep(0.32, 1.0, progress));
-    float backWeight = paperEdge(incoming, uBackFit, margin, motion)
-                      * smoothstep(0.0, 0.68, progress);
-    float coverage = 1.0 - (1.0 - frontWeight) * (1.0 - backWeight);
-    float whiteLift = pointerLight + travel * (0.16 + 0.32 * (1.0 - coverage));
-    vec3 front = printSample(uFront, uFrontFit, outgoing);
-    vec3 back = printSample(uBack, uBackFit, incoming);
-    vec3 image = (frontWeight * front + backWeight * back) / max(0.0001, frontWeight + backWeight);
-    vec3 edgePrint = mix(vec3(1.0), paperLight(image, whiteLift), coverage);
-    color = vec4(mix(centerPrint, edgePrint, lateral), 1.0);
-  }
+  vec2 incoming = outgoing - vec2(1.0, 0.0);
+  vec3 front = printSample(uFront, uFrontFit, edgeResponse(outgoing));
+  vec3 back = printSample(uBack, uBackFit, edgeResponse(incoming));
+  color = vec4(outgoing.x < 1.0 ? front : back, 1.0);
 }`
 
 const frameRatio = 900 / 1027
-const driftDuration = 4.6
+const driftDuration = 3.6
+const artworkHold = 0.85
 const resumeDelay = 4500
 const clamp = (x: number, min: number, max: number) => Math.min(max, Math.max(min, x))
 const wrap = (x: number, count: number) => ((x % count) + count) % count
@@ -199,30 +97,19 @@ function createRenderer(canvas: HTMLCanvasElement) {
     gl.deleteProgram(program)
     return null
   }
-  const cells = 48
-  const vertices: number[] = []
-  for (let y = 0; y < cells; y++) {
-    for (let x = 0; x < cells; x++) {
-      const a = x * 2 / cells - 1
-      const b = y * 2 / cells - 1
-      const c = (x + 1) * 2 / cells - 1
-      const d = (y + 1) * 2 / cells - 1
-      vertices.push(a, b, c, b, a, d, a, d, c, b, c, d)
-    }
-  }
+  const vertices = new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1])
 
   gl.useProgram(program)
   gl.bindBuffer(gl.ARRAY_BUFFER, mesh)
-  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(vertices), gl.STATIC_DRAW)
+  gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STATIC_DRAW)
   const point = gl.getAttribLocation(program, 'aPoint')
   gl.enableVertexAttribArray(point)
   gl.vertexAttribPointer(point, 2, gl.FLOAT, false, 0, 0)
-  const names = ['uFit', 'uFrame', 'uPointer', 'uPresence', 'uTension', 'uPull', 'uFront', 'uBack', 'uFrontFit', 'uBackFit', 'uProgress'] as const
+  const names = ['uHeightScale', 'uPointer', 'uPresence', 'uTension', 'uPull', 'uFront', 'uBack', 'uFrontFit', 'uBackFit', 'uProgress'] as const
   const uniform = Object.fromEntries(names.map((name) => [name, gl.getUniformLocation(program, name)])) as
     Record<typeof names[number], WebGLUniformLocation | null>
   gl.uniform1i(uniform.uFront, 0)
   gl.uniform1i(uniform.uBack, 1)
-  gl.uniform2f(uniform.uFrame, frameRatio, 1)
   gl.clearColor(1, 1, 1, 1)
   const limit = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number
   const viewport = gl.getParameter(gl.MAX_VIEWPORT_DIMS) as Int32Array
@@ -270,7 +157,7 @@ function createRenderer(canvas: HTMLCanvasElement) {
       }
       gl.viewport(0, 0, w, h)
       gl.clear(gl.COLOR_BUFFER_BIT)
-      gl.uniform2f(uniform.uFit, 1, width / (height * frameRatio))
+      gl.uniform1f(uniform.uHeightScale, width / (height * frameRatio))
       gl.uniform2f(uniform.uPointer, x, y)
       gl.uniform1f(uniform.uPresence, hover)
       gl.uniform1f(uniform.uTension, bend)
@@ -345,7 +232,7 @@ export function mountSurface(
       velocity = 0
     } else if (canDrift && drift) {
       drift.elapsed += dt
-      const t = Math.min(1, drift.elapsed / driftDuration)
+      const t = clamp((drift.elapsed - artworkHold) / driftDuration, 0, 1)
       // One horizontal transport phase drives both prints and the surrounding white field.
       const progress = t * t * (3 - 2 * t)
       velocity = 6 * t * (1 - t) / driftDuration
