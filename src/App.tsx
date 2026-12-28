@@ -160,7 +160,9 @@ function EventOverlay() {
     if (!storyOpen || !text || !blur) return
 
     const alignBlur = () => {
-      const { left, top, width, height } = text.getBoundingClientRect()
+      // Cover the whole header overlay, not just the story text's own box — a
+      // box fit tightly to the text left a sharp, unblurred seam around it.
+      const { left, top, width, height } = (text.parentElement ?? text).getBoundingClientRect()
       Object.assign(blur.style, {
         left: `${Math.max(0, left - 24)}px`,
         top: `${Math.max(0, top - 16)}px`,
@@ -188,7 +190,7 @@ function EventOverlay() {
         className="pointer-events-none absolute z-10 backdrop-blur-md [mask-composite:intersect] [mask-image:linear-gradient(to_right,transparent,black_24px,black_calc(100%_-_24px),transparent),linear-gradient(to_bottom,transparent,black_16px,black_calc(100%_-_16px),transparent)]"
       />
     )}
-    <header className="pointer-events-none absolute inset-x-0 top-0 z-20 grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-[0.65em] pr-[max(clamp(14px,5vw,32px),env(safe-area-inset-right))] pl-[max(clamp(14px,5vw,32px),env(safe-area-inset-left))] pt-[max(clamp(14px,5vw,32px),env(safe-area-inset-top))] font-mono text-[clamp(9px,2.45vw,12px)] leading-[0.98] font-normal tracking-[-0.025em] text-white uppercase mix-blend-difference">
+    <header className="pointer-events-none absolute inset-x-0 top-0 z-20 grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-[0.65em] pr-[max(4px,env(safe-area-inset-right))] pl-[max(4px,env(safe-area-inset-left))] pt-[max(clamp(14px,5vw,32px),env(safe-area-inset-top))] font-mono text-[clamp(9px,2.45vw,12px)] leading-[0.98] font-normal tracking-[-0.025em] text-white uppercase mix-blend-difference">
       {storyOpen ? (
         <section ref={story} id="ticket-story" aria-label="Ticket design story" className="col-span-2 col-start-1 row-start-1 min-w-0">
           <p className="before:float-right before:h-[1lh] before:w-13 before:content-['']">My phone was stolen. I spent half the year in Spanish banks. One of them handed me a ticket numbered EN30.</p>
@@ -342,7 +344,7 @@ export default function App() {
       />
       <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-black/10" />
     </main>
-    <footer id="app-footer" aria-label="Artwork controls" className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex flex-wrap items-center justify-center gap-x-1 pr-[max(12px,env(safe-area-inset-right))] pl-[max(12px,env(safe-area-inset-left))] pb-[max(12px,env(safe-area-inset-bottom))] font-mono text-[clamp(9px,2.45vw,12px)] leading-[0.98] tracking-[-0.025em] text-white uppercase mix-blend-difference">
+    <footer id="app-footer" aria-label="Artwork controls" className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex flex-wrap items-center justify-center gap-x-1 pr-[max(4px,env(safe-area-inset-right))] pl-[max(4px,env(safe-area-inset-left))] pb-[max(12px,env(safe-area-inset-bottom))] font-mono text-[clamp(9px,2.45vw,12px)] leading-[0.98] tracking-[-0.025em] text-white uppercase mix-blend-difference">
       {artworkSteps.map(({ direction, label, icon }) => (
         <button
           key={direction}
