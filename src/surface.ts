@@ -18,18 +18,18 @@ void main() {
   float interior = (1.0 - p.x * p.x) * (1.0 - p.y * p.y);
   float travel = 4.0 * uProgress * (1.0 - uProgress);
   float z = field * interior * (0.15 * uPresence + 0.26 * uPull);
-  z += travel * interior * (0.18 + 0.19 * sin(p.x * 2.1 + p.y * 0.8));
-  z += uTension * sin(p.x * 1.8 + p.y * 0.9) * interior * 0.32;
+  z += travel * interior * (0.07 + 0.09 * sin(p.x * 2.1 + p.y * 0.8));
+  z += uTension * sin(p.x * 1.8 + p.y * 0.9) * interior * 0.19;
   p += (d * uPresence * -0.12 + vec2(uTension * 0.13, 0.0)) * field * interior;
 
   // Rotate the entire print about its center; clip-space w supplies perspective.
   float xTilt = uPointer.y * (0.075 * uPresence + 0.06 * uPull);
-  float yTilt = uPointer.x * 0.08 * uPresence + uTension * 0.20;
+  float yTilt = uPointer.x * 0.06 * uPresence + uTension * 0.12;
   vec3 q = vec3(p * uFrame, z);
   q.xz = mat2(cos(yTilt), -sin(yTilt), sin(yTilt), cos(yTilt)) * q.xz;
   q.yz = mat2(cos(xTilt), sin(xTilt), -sin(xTilt), cos(xTilt)) * q.yz;
   float w = 1.0 - q.z * 0.42;
-  float inset = 1.0 - 0.035 * uPresence - 0.075 * abs(uTension) - 0.035 * uPull - 0.045 * travel;
+  float inset = 1.0 - 0.022 * uPresence - 0.042 * abs(uTension) - 0.023 * uPull - 0.016 * travel;
   gl_Position = vec4(q.xy / uFrame * uFit * inset, 0.0, w);
 }`
 
@@ -54,19 +54,22 @@ vec3 printSample(sampler2D sheet, vec2 fit, vec2 point) {
   return mix(vec3(1.0), ink.rgb, ink.a);
 }
 
-vec3 paperLight(vec3 ink, float exposure, float edgeCoverage) {
+vec3 paperLight(vec3 ink, float exposure) {
   float luminance = dot(ink, vec3(0.2126, 0.7152, 0.0722));
   // Highlights lift first; dense printed marks retain more contrast in the moving light.
   float highlight = mix(0.56, 1.0, smoothstep(0.08, 0.85, luminance));
   vec3 screened = 1.0 - (1.0 - ink) * (1.0 - clamp(exposure * highlight, 0.0, 1.0));
-  return mix(vec3(1.0), screened, edgeCoverage);
+  return screened;
 }
 
-float paperEdge(vec2 point, vec2 fit, float width, float motion) {
+float paperEdge(vec2 point, vec2 fit, float width, float motion, float lean) {
   vec2 uv = (point - 0.5) / fit + 0.5;
   vec2 inside = min(uv, 1.0 - uv);
+  if (min(inside.x, inside.y) < 0.0) return 0.0;
   float distanceToEdge = min(inside.x, inside.y * 1.24);
-  return mix(1.0, smoothstep(0.0, width, distanceToEdge), motion);
+  float radial = length((uv - vec2(0.5 + lean, 0.5)) * vec2(1.05, 0.89));
+  float vignette = 1.0 - smoothstep(0.26, 0.65, radial);
+  return mix(1.0, smoothstep(0.0, width, distanceToEdge) * vignette, motion);
 }
 
 float density(sampler2D sheet, vec2 uv, vec2 fit) {
@@ -98,46 +101,37 @@ void main() {
   vec2 q = uv + vec2(p.x * edge * 0.36, -p.y * edge * 0.64) * strength * pinned;
   float ink = mix(frontInk, backInk, progress);
   q += interior * lens * uPresence * vec2(-delta.x * 0.16, -delta.y * (0.12 + ink * 0.35));
-  q.y += interior * (frontInk - backInk) * travel * 0.08;
-  q.x += interior * uTension * (0.028 + 0.030 * sin(uv.y * 6.283));
+  q.y += interior * (ink - 0.25) * (travel * 0.14 + abs(uTension) * 0.055);
+  q.x += interior * uTension * (0.046 + 0.024 * sin(uv.y * 5.2));
 
-  // A moving, curved front carries both samples; only its narrow edge is composited.
-  float boundary = 1.10 - 1.20 * progress;
-  float curve = sin(p.y * 3.7 + 0.4) * 0.10;
-  curve += (frontInk + backInk - 0.7) * 0.09;
-  curve += (pointer.x - 0.5) * lens * uPresence * 0.09;
-  float side = uv.x - boundary + travel * curve;
-  float fold = exp(-abs(side) * 8.0) * travel;
-  float ripple = sin(side * 15.0 - p.y * 4.0) * fold;
-  vec2 outgoing = q + interior * vec2(fold * 0.16, ripple * 0.06 + p.y * fold * 0.30);
-  vec2 incoming = q - interior * vec2(fold * 0.17, ripple * 0.055 - p.y * fold * 0.22);
-
-  // White travels with the warped fold, not as a full-frame opacity animation.
-  float motion = clamp(travel * 1.30 + uPresence * 0.53 + uPull * 0.24 + abs(uTension) * 0.34, 0.0, 1.0);
-  float margin = 0.018 + travel * 0.081 + abs(uTension) * 0.025;
-  float pointerLight = lens * (0.10 * uPresence + 0.09 * uPull);
-  float glow = exp(-abs(side) * 9.0) * travel;
-  float crest = exp(-side * side * 440.0) * travel;
+  // Two proportionally mapped prints move through a shared white field.
+  float sweep = 0.67;
+  float bow = sin(p.y * 3.3 + ink * 1.7) * travel * 0.065;
+  vec2 outgoing = q + vec2(sweep * progress + bow, 0.035 * travel * p.y);
+  vec2 incoming = q - vec2(sweep * (1.0 - progress) - bow, 0.035 * travel * p.y);
+  float motion = clamp(travel * 0.94 + uPresence * 0.23 + uPull * 0.17 + abs(uTension) * 0.24, 0.0, 1.0);
+  float margin = 0.025 + travel * 0.17 + abs(uTension) * 0.034;
+  float pointerLight = lens * (0.08 * uPresence + 0.08 * uPull);
 
   if (progress <= 0.0) {
-    float coverage = paperEdge(q, uFrontFit, margin, motion);
-    color = vec4(paperLight(printSample(uFront, uFrontFit, q), pointerLight, coverage), 1.0);
+    float coverage = paperEdge(q, uFrontFit, margin, motion, 0.0);
+    color = vec4(mix(vec3(1.0), paperLight(printSample(uFront, uFrontFit, q), pointerLight), coverage), 1.0);
   } else {
-    float feather = 0.007 + fold * 0.012;
-    float reveal = smoothstep(-feather, feather, side);
-    float frontEdge = paperEdge(outgoing, uFrontFit, margin, motion);
-    float backEdge = paperEdge(incoming, uBackFit, margin, motion);
-    vec3 front = paperLight(printSample(uFront, uFrontFit, outgoing),
-                           pointerLight + 0.52 * glow, frontEdge);
-    vec3 back = paperLight(printSample(uBack, uBackFit, incoming),
-                          pointerLight + 0.42 * glow, backEdge);
-    vec3 print = mix(front, back, reveal);
-    color = vec4(mix(print, vec3(1.0), 0.84 * crest), 1.0);
+    float frontWeight = paperEdge(outgoing, uFrontFit, margin, motion, -0.10 * travel)
+                       * (1.0 - smoothstep(0.32, 1.0, progress));
+    float backWeight = paperEdge(incoming, uBackFit, margin, motion, 0.10 * travel)
+                      * smoothstep(0.0, 0.68, progress);
+    float coverage = 1.0 - (1.0 - frontWeight) * (1.0 - backWeight);
+    float whiteLift = pointerLight + travel * (0.16 + 0.32 * (1.0 - coverage));
+    vec3 front = printSample(uFront, uFrontFit, outgoing);
+    vec3 back = printSample(uBack, uBackFit, incoming);
+    vec3 image = (frontWeight * front + backWeight * back) / max(0.0001, frontWeight + backWeight);
+    color = vec4(mix(vec3(1.0), paperLight(image, whiteLift), coverage), 1.0);
   }
 }`
 
 const frameRatio = 900 / 1027
-const driftDuration = 4.4
+const driftDuration = 5.6
 const resumeDelay = 4500
 const clamp = (x: number, min: number, max: number) => Math.min(max, Math.max(min, x))
 const wrap = (x: number, count: number) => ((x % count) + count) % count
@@ -326,14 +320,14 @@ export function mountSurface(
     } else if (canDrift && drift) {
       drift.elapsed += dt
       const t = Math.min(1, drift.elapsed / driftDuration)
-      // One horizontal transport phase drives both the fold and its trailing deformation.
+      // One horizontal transport phase drives both prints and the surrounding white field.
       const progress = t * t * (3 - 2 * t)
       velocity = 6 * t * (1 - t) / driftDuration
       target = position = drift.from + progress
       if (t === 1) drift = undefined
     } else {
       // Critically damped tracking: direct while held, with a longer coast after release.
-      const rate = drag ? 28 : wheelTimer ? 22 : 12
+      const rate = drag ? 32 : wheelTimer ? 20 : 9
       const error = position - target
       const advance = velocity + rate * error
       const falloff = Math.exp(-rate * dt)

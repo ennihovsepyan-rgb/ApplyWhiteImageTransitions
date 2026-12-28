@@ -9,6 +9,52 @@ const artwork = [
   { node: '559:190', file: '2e3fdd1582abf844.png', name: 'Plain ticket' },
 ].map((item) => ({ ...item, src: `${import.meta.env.BASE_URL}assets/${item.file}` }))
 
+const logoParts = [
+  { file: 'a960ffb660223b90.svg', node: '591:673', slot: 'left-0 w-[26.05%]' },
+  { file: 'b27f0bc41a663e3d.svg', node: '591:682', slot: 'left-[36.98%] w-[26.03%]' },
+  { file: '3d6deb59fd1aab22.svg', node: '591:678', slot: 'right-0 w-[26.06%]' },
+]
+
+function EventOverlay() {
+  const [logoFailed, setLogoFailed] = useState(false)
+  return (
+    <header className="pointer-events-none fixed inset-x-0 top-0 z-10 flex items-start justify-between gap-2 p-[clamp(12px,3.5vw,40px)] text-black">
+      <div className="min-w-0 max-w-[24rem] bg-white px-1.5 py-1 font-mono text-sm leading-[1.12] tracking-[-0.035em] uppercase">
+        <time dateTime="2027-01-03T20:00">03/01/2027&nbsp; 20:00</time>
+        <div>
+          <a
+            href="https://www.google.com/maps/search/?api=1&amp;query=BACKYARD"
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label="BACKYARD — search Google Maps (opens in a new tab)"
+            className="pointer-events-auto relative inline-block underline decoration-1 underline-offset-2 after:absolute after:inset-x-0 after:top-1/2 after:h-11 after:min-w-11 after:-translate-y-1/2 after:content-[''] hover:bg-black hover:text-white focus-visible:outline-black"
+          >
+            BACKYARD
+          </a>
+        </div>
+        <p>PLEASE LET ME KNOW IF YOU CAN&apos;T MAKE IT.</p>
+      </div>
+      <div className="w-[clamp(66px,9vw,108px)] shrink-0 bg-[#222] px-2 py-1.5" data-node-id="591:669">
+        <div role="img" aria-label="EAH logo" className="relative aspect-[1024/354]">
+          {logoFailed ? (
+            <span aria-hidden="true" className="absolute inset-0 grid place-items-center font-mono text-xs text-white">EAH</span>
+          ) : logoParts.map(({ file, node, slot }) => (
+            <img
+              key={node}
+              data-node-id={node}
+              src={`${import.meta.env.BASE_URL}assets/${file}`}
+              alt=""
+              draggable={false}
+              className={`absolute top-[1.3%] block h-auto ${slot}`}
+              onError={() => setLogoFailed(true)}
+            />
+          ))}
+        </div>
+      </div>
+    </header>
+  )
+}
+
 export default function App() {
   const stage = useRef<HTMLElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
@@ -29,7 +75,8 @@ export default function App() {
   const fallback = [index, ...artwork.keys()].find((i) => !failed.has(i))
   const current = artwork[fallback ?? index]
 
-  return (
+  return (<>
+    <EventOverlay />
     <main
       ref={stage}
       tabIndex={0}
@@ -60,5 +107,6 @@ export default function App() {
         className={`pointer-events-none absolute inset-0 block size-full ${rendering ? '' : 'invisible'}`}
       />
     </main>
+  </>
   )
 }
