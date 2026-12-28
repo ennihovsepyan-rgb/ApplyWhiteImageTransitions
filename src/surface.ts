@@ -49,9 +49,24 @@ uniform float uProgress;
 
 vec3 printSample(sampler2D sheet, vec2 fit, vec2 point) {
   vec2 uv = (point - 0.5) / fit + 0.5;
-  if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) return vec3(1.0);
   vec4 ink = texture(sheet, uv);
+  if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) return vec3(1.0);
   return mix(vec3(1.0), ink.rgb, ink.a);
+}
+
+vec3 paperLight(vec3 ink, float exposure, float edgeCoverage) {
+  float luminance = dot(ink, vec3(0.2126, 0.7152, 0.0722));
+  // Highlights lift first; dense printed marks retain more contrast in the moving light.
+  float highlight = mix(0.56, 1.0, smoothstep(0.08, 0.85, luminance));
+  vec3 screened = 1.0 - (1.0 - ink) * (1.0 - clamp(exposure * highlight, 0.0, 1.0));
+  return mix(vec3(1.0), screened, edgeCoverage);
+}
+
+float paperEdge(vec2 point, vec2 fit, float width, float motion) {
+  vec2 uv = (point - 0.5) / fit + 0.5;
+  vec2 inside = min(uv, 1.0 - uv);
+  float distanceToEdge = min(inside.x, inside.y * 1.24);
+  return mix(1.0, smoothstep(0.0, width, distanceToEdge), motion);
 }
 
 float density(sampler2D sheet, vec2 uv, vec2 fit) {
@@ -97,13 +112,27 @@ void main() {
   vec2 outgoing = q + interior * vec2(fold * 0.16, ripple * 0.06 + p.y * fold * 0.30);
   vec2 incoming = q - interior * vec2(fold * 0.17, ripple * 0.055 - p.y * fold * 0.22);
 
+  // White travels with the warped fold, not as a full-frame opacity animation.
+  float motion = clamp(travel * 1.30 + uPresence * 0.53 + uPull * 0.24 + abs(uTension) * 0.34, 0.0, 1.0);
+  float margin = 0.018 + travel * 0.081 + abs(uTension) * 0.025;
+  float pointerLight = lens * (0.10 * uPresence + 0.09 * uPull);
+  float glow = exp(-abs(side) * 9.0) * travel;
+  float crest = exp(-side * side * 440.0) * travel;
+
   if (progress <= 0.0) {
-    color = vec4(printSample(uFront, uFrontFit, q), 1.0);
+    float coverage = paperEdge(q, uFrontFit, margin, motion);
+    color = vec4(paperLight(printSample(uFront, uFrontFit, q), pointerLight, coverage), 1.0);
   } else {
     float feather = 0.007 + fold * 0.012;
     float reveal = smoothstep(-feather, feather, side);
-    color = vec4(mix(printSample(uFront, uFrontFit, outgoing),
-                     printSample(uBack, uBackFit, incoming), reveal), 1.0);
+    float frontEdge = paperEdge(outgoing, uFrontFit, margin, motion);
+    float backEdge = paperEdge(incoming, uBackFit, margin, motion);
+    vec3 front = paperLight(printSample(uFront, uFrontFit, outgoing),
+                           pointerLight + 0.52 * glow, frontEdge);
+    vec3 back = paperLight(printSample(uBack, uBackFit, incoming),
+                          pointerLight + 0.42 * glow, backEdge);
+    vec3 print = mix(front, back, reveal);
+    color = vec4(mix(print, vec3(1.0), 0.84 * crest), 1.0);
   }
 }`
 
