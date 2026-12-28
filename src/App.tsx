@@ -15,6 +15,50 @@ const logoParts = [
   { file: '3d6deb59fd1aab22.svg', node: '591:678', slot: 'right-0 w-[26.06%]' },
 ]
 
+function DebugOverlay() {
+  const [info, setInfo] = useState('')
+  const probe = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const update = () => {
+      const vv = window.visualViewport
+      const probeHeight = probe.current?.getBoundingClientRect().height
+      setInfo([
+        `innerHeight: ${window.innerHeight}`,
+        `innerWidth: ${window.innerWidth}`,
+        `vv.height: ${vv ? Math.round(vv.height) : 'n/a'}`,
+        `vv.width: ${vv ? Math.round(vv.width) : 'n/a'}`,
+        `vv.offsetTop: ${vv ? Math.round(vv.offsetTop) : 'n/a'}`,
+        `docEl.clientHeight: ${document.documentElement.clientHeight}`,
+        `100dvh probe: ${probeHeight ? Math.round(probeHeight) : 'n/a'}`,
+        `dpr: ${window.devicePixelRatio}`,
+        `scrollY: ${window.scrollY}`,
+      ].join(' | '))
+    }
+    update()
+    const id = window.setInterval(update, 500)
+    window.visualViewport?.addEventListener('resize', update)
+    window.addEventListener('resize', update)
+    window.addEventListener('scroll', update)
+    return () => {
+      clearInterval(id)
+      window.visualViewport?.removeEventListener('resize', update)
+      window.removeEventListener('resize', update)
+      window.removeEventListener('scroll', update)
+    }
+  }, [])
+  return (
+    <>
+      <div ref={probe} aria-hidden="true" className="pointer-events-none fixed top-0 left-0 h-dvh w-px opacity-0" />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-x-0 top-0 z-50 break-words bg-yellow-300 p-1 font-mono text-[10px] leading-tight text-black"
+      >
+        {info}
+      </div>
+    </>
+  )
+}
+
 const artworkSteps = [
   { direction: -1, label: 'Previous', icon: '←' },
   { direction: 1, label: 'Next', icon: '→' },
@@ -180,6 +224,7 @@ export default function App() {
     className="relative isolate h-dvh w-full bg-white"
     style={viewportHeight ? { height: `${viewportHeight}px` } : undefined}
   >
+    <DebugOverlay />
     <EventOverlay />
     <main
       id="ticket-artwork"
