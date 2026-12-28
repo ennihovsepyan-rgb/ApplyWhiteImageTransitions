@@ -7,6 +7,7 @@ uniform vec2 uFrame;
 uniform float uPresence;
 uniform float uTension;
 uniform float uPull;
+uniform float uProgress;
 
 void main() {
   vec2 p = aPoint;
@@ -15,18 +16,20 @@ void main() {
   vec2 d = (p - uPointer) * uFrame;
   float field = exp(-dot(d, d) * 3.1);
   float interior = (1.0 - p.x * p.x) * (1.0 - p.y * p.y);
+  float travel = 4.0 * uProgress * (1.0 - uProgress);
   float z = field * interior * (0.15 * uPresence + 0.26 * uPull);
-  z += uTension * sin(p.x * 1.8 + p.y * 0.9) * interior * 0.22;
+  z += travel * interior * (0.18 + 0.19 * sin(p.x * 2.1 + p.y * 0.8));
+  z += uTension * sin(p.x * 1.8 + p.y * 0.9) * interior * 0.32;
   p += (d * uPresence * -0.12 + vec2(uTension * 0.13, 0.0)) * field * interior;
 
   // Rotate the entire print about its center; clip-space w supplies perspective.
   float xTilt = uPointer.y * (0.075 * uPresence + 0.06 * uPull);
-  float yTilt = uPointer.x * 0.08 * uPresence + uTension * 0.12;
+  float yTilt = uPointer.x * 0.08 * uPresence + uTension * 0.20;
   vec3 q = vec3(p * uFrame, z);
   q.xz = mat2(cos(yTilt), -sin(yTilt), sin(yTilt), cos(yTilt)) * q.xz;
   q.yz = mat2(cos(xTilt), sin(xTilt), -sin(xTilt), cos(xTilt)) * q.yz;
   float w = 1.0 - q.z * 0.42;
-  float inset = 1.0 - 0.035 * uPresence - 0.055 * abs(uTension) - 0.035 * uPull;
+  float inset = 1.0 - 0.035 * uPresence - 0.075 * abs(uTension) - 0.035 * uPull - 0.045 * travel;
   gl_Position = vec4(q.xy / uFrame * uFit * inset, 0.0, w);
 }`
 
@@ -38,7 +41,11 @@ uniform sampler2D uFront;
 uniform sampler2D uBack;
 uniform vec2 uFrontFit;
 uniform vec2 uBackFit;
-uniform float uMix;
+uniform vec2 uPointer;
+uniform float uPresence;
+uniform float uTension;
+uniform float uPull;
+uniform float uProgress;
 
 vec3 printSample(sampler2D sheet, vec2 fit) {
   vec2 uv = (vUv - 0.5) / fit + 0.5;
@@ -47,8 +54,53 @@ vec3 printSample(sampler2D sheet, vec2 fit) {
   return mix(vec3(1.0), ink.rgb, ink.a);
 }
 
+float density(sampler2D sheet, vec2 uv, vec2 fit) {
+  // Coarse mip levels follow large tonal features, not individual printed letters.
+  vec2 source = clamp((uv - 0.5) / fit + 0.5, 0.0, 1.0);
+  return 1.0 - dot(textureLod(sheet, source, 6.0).rgb, vec3(0.2126, 0.7152, 0.0722));
+}
+
 void main() {
-  color = vec4(mix(printSample(uFront, uFrontFit), printSample(uBack, uBackFit), uMix), 1.0);
+  float progress = uProgress;
+  float travel = 4.0 * progress * (1.0 - progress);
+  vec2 uv = vUv;
+  vec2 p = uv - 0.5;
+  vec2 pointer = vec2(uPointer.x, -uPointer.y) * 0.5 + 0.5;
+  vec2 delta = uv - pointer;
+  float lens = exp(-dot(delta, delta) * 12.0);
+  float interior = 16.0 * uv.x * (1.0 - uv.x) * uv.y * (1.0 - uv.y);
+  float frontInk = density(uFront, uv, uFrontFit);
+  float backInk = density(uBack, uv, uBackFit);
+  float strength = travel * 0.85 + uPresence * 0.31 + uPull * 0.23 + abs(uTension) * 0.14;
+
+  // The moving sheet stretches horizontally and pinches vertically toward its sides.
+  float edge = smoothstep(0.0, 0.52, abs(p.x));
+  vec2 pinned = 1.0 - 4.0 * p * p;
+  vec2 q = uv + vec2(p.x * edge * 0.36, -p.y * edge * 0.64) * strength * pinned;
+  float ink = mix(frontInk, backInk, progress);
+  q += interior * lens * uPresence * vec2(-delta.x * 0.16, -delta.y * (0.12 + ink * 0.35));
+  q.y += interior * (frontInk - backInk) * travel * 0.08;
+  q.x += interior * uTension * (0.028 + 0.030 * sin(uv.y * 6.283));
+
+  // A moving, curved front carries both samples; only its narrow edge is composited.
+  float boundary = 1.10 - 1.20 * progress;
+  float curve = sin(p.y * 3.7 + 0.4) * 0.10;
+  curve += (frontInk + backInk - 0.7) * 0.09;
+  curve += (pointer.x - 0.5) * lens * uPresence * 0.09;
+  float side = uv.x - boundary + travel * curve;
+  float fold = exp(-abs(side) * 8.0) * travel;
+  float ripple = sin(side * 15.0 - p.y * 4.0) * fold;
+  vec2 outgoing = q + interior * vec2(fold * 0.16, ripple * 0.06 + p.y * fold * 0.30);
+  vec2 incoming = q - interior * vec2(fold * 0.17, ripple * 0.055 - p.y * fold * 0.22);
+
+  if (progress <= 0.0) {
+    color = vec4(printSample(uFront, uFrontFit, q), 1.0);
+  } else {
+    float feather = 0.007 + fold * 0.012;
+    float reveal = smoothstep(-feather, feather, side);
+    color = vec4(mix(printSample(uFront, uFrontFit, outgoing),
+                     printSample(uBack, uBackFit, incoming), reveal), 1.0);
+  }
 }`
 
 const frameRatio = 900 / 1027
@@ -110,7 +162,7 @@ function createRenderer(canvas: HTMLCanvasElement) {
   const point = gl.getAttribLocation(program, 'aPoint')
   gl.enableVertexAttribArray(point)
   gl.vertexAttribPointer(point, 2, gl.FLOAT, false, 0, 0)
-  const names = ['uFit', 'uFrame', 'uPointer', 'uPresence', 'uTension', 'uPull', 'uFront', 'uBack', 'uFrontFit', 'uBackFit', 'uMix'] as const
+  const names = ['uFit', 'uFrame', 'uPointer', 'uPresence', 'uTension', 'uPull', 'uFront', 'uBack', 'uFrontFit', 'uBackFit', 'uProgress'] as const
   const uniform = Object.fromEntries(names.map((name) => [name, gl.getUniformLocation(program, name)])) as
     Record<typeof names[number], WebGLUniformLocation | null>
   gl.uniform1i(uniform.uFront, 0)
@@ -153,7 +205,7 @@ function createRenderer(canvas: HTMLCanvasElement) {
       textures.push(handle)
       return { handle, ratio: width / height }
     },
-    draw(a: Texture, b: Texture, blend: number, width: number, height: number, x: number, y: number, hover: number, bend: number, pull: number) {
+    draw(a: Texture, b: Texture, progress: number, width: number, height: number, x: number, y: number, hover: number, bend: number, pull: number) {
       const dpr = Math.min(window.devicePixelRatio || 1, 2, 4096 / Math.max(width, height), viewport[0] / width, viewport[1] / height)
       const w = Math.max(1, Math.round(width * dpr))
       const h = Math.max(1, Math.round(height * dpr))
@@ -174,7 +226,7 @@ function createRenderer(canvas: HTMLCanvasElement) {
       gl.bindTexture(gl.TEXTURE_2D, b.handle)
       gl.uniform2f(uniform.uFrontFit, ...fit(a.ratio, frameRatio))
       gl.uniform2f(uniform.uBackFit, ...fit(b.ratio, frameRatio))
-      gl.uniform1f(uniform.uMix, blend)
+      gl.uniform1f(uniform.uProgress, progress)
       gl.drawArrays(gl.TRIANGLES, 0, vertices.length / 2)
     },
     dispose() {
@@ -197,13 +249,16 @@ export function mountSurface(
   const images: HTMLImageElement[] = []
   const slots: (Texture | undefined)[] = Array(count)
   let renderer = createRenderer(canvas)
-  let target = 0, position = 0, index = 0
+  let target = 0, position = 0, velocity = 0, index = 0
   let x = 0, y = 0, wantedX = 0, wantedY = 0
   let hover = 0, wantedHover = 0, pull = 0, bend = 0
   let raf = 0, last = 0, wheelTimer = 0, wheelStart = 0
   let width = stage.clientWidth, height = stage.clientHeight
   let visible = false
-  let drag: { id: number; x: number; y: number; start: number; axis?: 'x' | 'y' } | undefined
+  let drag: {
+    id: number; x: number; y: number; start: number; origin: number
+    at: number; sample: number; speed: number; axis?: 'x' | 'y'
+  } | undefined
 
   function wake() {
     if (!raf) {
@@ -219,8 +274,22 @@ export function mountSurface(
     const staticMode = media.matches || !renderer
     const ease = (from: number, to: number, rate: number) =>
       staticMode || Math.abs(to - from) < 0.0005 ? to : from + (to - from) * (1 - Math.exp(-rate * dt))
-    const old = position
-    position = ease(position, staticMode ? Math.round(target) : target, drag ? 19 : 11)
+    if (staticMode) {
+      position = Math.round(target)
+      velocity = 0
+    } else {
+      // Critically damped tracking: direct while held, with a longer coast after release.
+      const rate = drag ? 28 : wheelTimer ? 22 : 12
+      const error = position - target
+      const advance = velocity + rate * error
+      const falloff = Math.exp(-rate * dt)
+      position = target + (error + advance * dt) * falloff
+      velocity = (velocity - rate * advance * dt) * falloff
+      if (Math.abs(position - target) < 0.0004 && Math.abs(velocity) < 0.006) {
+        position = target
+        velocity = 0
+      }
+    }
     const nextIndex = wrap(Math.round(position), count)
     if (index !== nextIndex) {
       index = nextIndex
@@ -230,19 +299,19 @@ export function mountSurface(
     y = ease(y, wantedY, 15)
     hover = ease(hover, staticMode ? 0 : wantedHover, 11)
     pull = ease(pull, drag?.axis && !staticMode ? 1 : 0, 10)
-    const speed = staticMode ? 0 : clamp((position - old) / dt * 0.23, -1, 1)
-    bend = ease(bend, speed, 10)
+    const speed = clamp(velocity * 0.23, -1, 1)
+    bend = ease(bend, speed, Math.abs(speed) > Math.abs(bend) ? 15 : 6)
 
     const floor = Math.floor(position)
     const a = slots[wrap(floor, count)]
     const b = slots[wrap(floor + 1, count)]
     const first = a ?? b ?? slots.find(Boolean)
     if (renderer && first && width && height && (visible || a || images[wrap(floor, count)]?.complete)) {
-      const f = position - floor
-      renderer.draw(first, b ?? first, f * f * (3 - 2 * f), width, height, x, y, hover, bend, pull)
+      const progress = a && b && count > 1 ? position - floor : 0
+      renderer.draw(first, b ?? first, progress, width, height, x, y, hover, bend, pull)
       if (!visible) onRendering(visible = true)
     }
-    if (renderer && !staticMode && (position !== target || x !== wantedX || y !== wantedY ||
+    if (renderer && !staticMode && (position !== target || velocity !== 0 || x !== wantedX || y !== wantedY ||
       hover !== wantedHover || bend !== 0 || pull !== (drag?.axis ? 1 : 0))) {
       raf = requestAnimationFrame(render)
     }
@@ -284,7 +353,14 @@ export function mountSurface(
   function down(event: PointerEvent) {
     if (!event.isPrimary || event.button !== 0 || drag) return
     snapWheel()
-    drag = { id: event.pointerId, x: event.clientX, y: event.clientY, start: Math.round(target) }
+    const start = Math.round(target)
+    const origin = renderer && !media.matches ? position : start
+    target = origin
+    velocity = 0
+    drag = {
+      id: event.pointerId, x: event.clientX, y: event.clientY, start, origin,
+      at: event.timeStamp, sample: origin, speed: 0,
+    }
     stage.setPointerCapture(event.pointerId)
     track(event)
     wake()
@@ -300,8 +376,13 @@ export function mountSurface(
       }
       if (drag.axis) {
         const distance = drag.axis === 'x' ? dx : dy
-        const travel = clamp(Math.min(width, height) * 0.32, 100, 250)
-        choose(drag.start + distance / travel)
+        const travel = clamp(Math.min(width, height) * 0.42, 115, 360)
+        const next = drag.origin + distance / travel
+        const elapsed = clamp((event.timeStamp - drag.at) / 1000, 1 / 240, 0.15)
+        drag.speed += (clamp((next - drag.sample) / elapsed, -8, 8) - drag.speed) * (1 - Math.exp(-22 * elapsed))
+        drag.at = event.timeStamp
+        drag.sample = next
+        choose(next)
       }
     }
     wake()
@@ -315,9 +396,12 @@ export function mountSurface(
   function up(event: PointerEvent) {
     if (drag?.id !== event.pointerId) return
     const cancelled = event.type !== 'pointerup'
-    const distance = target - drag.start
-    const next = cancelled ? drag.start : Math.abs(distance) > 0.18 && Math.abs(distance) < 0.5
-      ? drag.start + Math.sign(distance) : Math.round(target)
+    const recent = Math.exp(-Math.max(0, event.timeStamp - drag.at) / 65)
+    const coast = !media.matches && renderer ? clamp(drag.speed * recent * 0.11, -0.78, 0.78) : 0
+    const distance = target + coast - drag.start
+    const next = cancelled || !drag.axis ? drag.start
+      : Math.abs(distance) > 0.2 && Math.abs(distance) < 0.5
+        ? drag.start + Math.sign(distance) : Math.round(target + coast)
     drag = undefined
     if (stage.hasPointerCapture(event.pointerId)) stage.releasePointerCapture(event.pointerId)
     track(event)
