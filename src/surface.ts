@@ -1,14 +1,10 @@
 const vertex = `#version 300 es
 in vec2 aPoint;
 out vec2 vUv;
-uniform float uHeightScale;
 
 void main() {
   vUv = vec2(aPoint.x, -aPoint.y) * 0.5 + 0.5;
-  // Pin the artwork to the top of the frame instead of centering it, so any
-  // letterboxed space on tall screens collects below the print, not above.
-  float topOffset = max(0.0, 1.0 - uHeightScale);
-  gl_Position = vec4(aPoint.x, aPoint.y * uHeightScale + topOffset, 0.0, 1.0);
+  gl_Position = vec4(aPoint, 0.0, 1.0);
 }`
 
 const fragment = `#version 300 es
@@ -25,14 +21,58 @@ uniform float uTension;
 uniform float uPull;
 uniform float uProgress;
 
+float hash(vec2 cell) {
+  vec3 p = fract(vec3(cell.xyx) * 0.1031);
+  p += dot(p, p.yzx + 33.33);
+  return fract((p.x + p.y) * p.z);
+}
+
+float cloud(vec2 point) {
+  vec2 cell = floor(point);
+  vec2 f = fract(point);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash(cell), hash(cell + vec2(1, 0)), f.x),
+             mix(hash(cell + vec2(0, 1)), hash(cell + vec2(1, 1)), f.x), f.y);
+}
+
+vec3 onPaper(vec4 ink) {
+  return mix(vec3(1.0), ink.rgb, ink.a);
+}
+
+// Grow new grain and tonal detail from each print's edge palette, not a mirrored image band.
+vec3 edgeTexture(sampler2D sheet, vec2 uv, float lod) {
+  float edge = step(0.5, uv.y);
+  float direction = 1.0 - 2.0 * edge;
+  float inward = (uv.y - edge) * direction;
+  vec2 anchor = vec2(uv.x, edge + direction * 0.016);
+  if (inward >= 0.024) return onPaper(textureLod(sheet, uv, lod));
+  if (inward >= 0.0) {
+    return onPaper(textureLod(sheet, mix(anchor, uv, smoothstep(0.0, 0.024, inward)), lod));
+  }
+  float distance = -inward;
+  float develop = 1.0 - exp(-distance * 13.0);
+  vec2 grainUV = vec2(uv.x, distance + edge * 2.37);
+  float broad = cloud(grainUV * 7.0);
+  float fine = cloud(grainUV * 36.0);
+  float drift = (broad - 0.5) * 0.32 + (fine - 0.5) * 0.07;
+  vec2 sampleUV = anchor + develop * vec2(drift, direction * (0.018 + broad * 0.05));
+  vec3 sampled = onPaper(textureLod(sheet, sampleUV, mix(lod, 7.0, develop)));
+  vec3 tone = onPaper(textureLod(sheet, vec2(0.5, anchor.y + direction * 0.036), 9.0));
+  float variation = 0.018 + 0.12 * (1.0 - dot(tone, vec3(0.299, 0.587, 0.114)));
+  float grain = (cloud(grainUV * 240.0) - 0.5) * 0.022 + (fine - 0.5) * variation;
+  return clamp(mix(sampled, tone, develop * (0.35 + broad * 0.32)) + develop * grain, 0.0, 1.0);
+}
+
 // Apply White Image Transitions 1: defocus the print edges into a shared white field.
 vec3 printSample(sampler2D sheet, vec2 fit, vec2 point, float motion, float effect) {
   vec2 uv = (point - 0.5) / fit + 0.5;
+  vec2 pixels = vec2(textureSize(sheet, 0));
+  float lod = log2(max(1.0, max(length(dFdx(uv) * pixels), length(dFdy(uv) * pixels))));
   float side = min(uv.x, 1.0 - uv.x);
+  if (side < 0.0) return vec3(1.0);
   float mist = effect * (1.0 - smoothstep(0.0, mix(0.09, 0.16, motion), side));
-  vec4 ink = texture(sheet, uv, mist * mix(2.0, 4.3, motion));
-  if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) return vec3(1.0);
-  return mix(vec3(1.0), ink.rgb, ink.a * (1.0 - mist));
+  vec3 ink = edgeTexture(sheet, uv, lod + mist * mix(2.0, 4.3, motion));
+  return mix(ink, vec3(1.0), mist);
 }
 
 vec3 paperLight(vec3 ink, float exposure) {
@@ -43,17 +83,17 @@ vec3 paperLight(vec3 ink, float exposure) {
 
 float paperEdge(vec2 point, vec2 fit, float width, float motion, float lean) {
   vec2 uv = (point - 0.5) / fit + 0.5;
-  vec2 inside = min(uv, 1.0 - uv);
-  if (min(inside.x, inside.y) < 0.0) return 0.0;
-  float distanceToEdge = min(inside.x, inside.y * 1.24);
-  float radial = length((uv - vec2(0.5 + lean, 0.5)) * vec2(1.05, 0.89));
+  float distanceToEdge = min(uv.x, 1.0 - uv.x);
+  if (distanceToEdge < 0.0) return 0.0;
+  float radial = length(vec2((uv.x - 0.5 - lean) * 1.05, (point.y - 0.5) * 0.89));
   float vignette = 1.0 - smoothstep(0.26, 0.65, radial);
   return mix(1.0, smoothstep(0.0, width, distanceToEdge) * vignette, motion);
 }
 
 float density(sampler2D sheet, vec2 point, vec2 fit) {
-  vec2 source = clamp((point - 0.5) / fit + 0.5, 0.0, 1.0);
-  return 1.0 - dot(textureLod(sheet, source, 6.0).rgb, vec3(0.2126, 0.7152, 0.0722));
+  vec2 source = (point - 0.5) / fit + 0.5;
+  source.x = clamp(source.x, 0.0, 1.0);
+  return 1.0 - dot(edgeTexture(sheet, source, 6.0), vec3(0.2126, 0.7152, 0.0722));
 }
 
 void main() {
@@ -61,21 +101,20 @@ void main() {
   vec2 uv = vUv;
   vec2 p = uv - 0.5;
   // Keep the full reference effect at the sides, with a wide, gently eased protection zone around the type.
-  float outer = smoothstep(0.25, 0.45, abs(p.x));
+  float ticketHeight = mix(uFrontFit.y, uBackFit.y, progress);
+  float extension = smoothstep(0.38, 0.56, abs(p.y) / ticketHeight);
+  float outer = max(smoothstep(0.25, 0.45, abs(p.x)), extension);
   float warp = mix(0.06, 1.0, outer);
   float light = mix(0.14, 1.0, outer);
   if (progress == 0.0 && uPresence == 0.0 && uTension == 0.0 && uPull == 0.0) {
-    vec3 paper = printSample(uFront, uFrontFit, uv, 0.0, light);
-    // Soften the lower edge into the surrounding white field instead of a hard cut.
-    float bottomFade = smoothstep(0.72, 1.0, uv.y);
-    color = vec4(mix(paper, vec3(1.0), bottomFade), 1.0);
+    color = vec4(printSample(uFront, uFrontFit, uv, 0.0, light), 1.0);
     return;
   }
   float travel = 4.0 * progress * (1.0 - progress);
   vec2 pointer = vec2(uPointer.x, -uPointer.y) * 0.5 + 0.5;
   vec2 delta = uv - pointer;
   float lens = exp(-dot(delta, delta) * 12.0);
-  float interior = 16.0 * uv.x * (1.0 - uv.x) * uv.y * (1.0 - uv.y);
+  float interior = 4.0 * uv.x * (1.0 - uv.x) * mix(4.0 * uv.y * (1.0 - uv.y), 0.65, extension);
   float ink = mix(density(uFront, uv, uFrontFit), density(uBack, uv, uBackFit), progress);
   float strength = travel * 0.85 + uPresence * 0.31 + uPull * 0.23 + abs(uTension) * 0.14;
 
@@ -119,13 +158,12 @@ void main() {
   color = vec4(mix(vec3(1.0), paperLight(image, whiteLift), protectedCoverage), 1.0);
 }`
 
-const frameRatio = 900 / 1027
 const driftDuration = 3.6
 const artworkHold = 0.85
 const resumeDelay = 4500
 const clamp = (x: number, min: number, max: number) => Math.min(max, Math.max(min, x))
 const wrap = (x: number, count: number) => ((x % count) + count) % count
-const fit = (subject: number, container: number) =>
+const contain = (subject: number, container: number) =>
   [Math.min(1, subject / container), Math.min(1, container / subject)] as const
 
 type Texture = { handle: WebGLTexture; ratio: number }
@@ -171,7 +209,7 @@ function createRenderer(canvas: HTMLCanvasElement) {
   const point = gl.getAttribLocation(program, 'aPoint')
   gl.enableVertexAttribArray(point)
   gl.vertexAttribPointer(point, 2, gl.FLOAT, false, 0, 0)
-  const names = ['uHeightScale', 'uPointer', 'uPresence', 'uTension', 'uPull', 'uFront', 'uBack', 'uFrontFit', 'uBackFit', 'uProgress'] as const
+  const names = ['uPointer', 'uPresence', 'uTension', 'uPull', 'uFront', 'uBack', 'uFrontFit', 'uBackFit', 'uProgress'] as const
   const uniform = Object.fromEntries(names.map((name) => [name, gl.getUniformLocation(program, name)])) as
     Record<typeof names[number], WebGLUniformLocation | null>
   gl.uniform1i(uniform.uFront, 0)
@@ -223,7 +261,6 @@ function createRenderer(canvas: HTMLCanvasElement) {
       }
       gl.viewport(0, 0, w, h)
       gl.clear(gl.COLOR_BUFFER_BIT)
-      gl.uniform1f(uniform.uHeightScale, width / (height * frameRatio))
       gl.uniform2f(uniform.uPointer, x, y)
       gl.uniform1f(uniform.uPresence, hover)
       gl.uniform1f(uniform.uTension, bend)
@@ -232,8 +269,8 @@ function createRenderer(canvas: HTMLCanvasElement) {
       gl.bindTexture(gl.TEXTURE_2D, a.handle)
       gl.activeTexture(gl.TEXTURE1)
       gl.bindTexture(gl.TEXTURE_2D, b.handle)
-      gl.uniform2f(uniform.uFrontFit, ...fit(a.ratio, frameRatio))
-      gl.uniform2f(uniform.uBackFit, ...fit(b.ratio, frameRatio))
+      gl.uniform2f(uniform.uFrontFit, ...contain(a.ratio, w / h))
+      gl.uniform2f(uniform.uBackFit, ...contain(b.ratio, w / h))
       gl.uniform1f(uniform.uProgress, progress)
       gl.drawArrays(gl.TRIANGLES, 0, vertices.length / 2)
     },
@@ -251,6 +288,7 @@ export function mountSurface(
   sources: readonly { src: string }[],
   onIndex: (index: number, automatic: boolean) => void,
   onRendering: (ready: boolean) => void,
+  onPaused: (paused: boolean) => void,
 ) {
   const media = matchMedia('(prefers-reduced-motion: reduce)')
   const count = sources.length
@@ -330,11 +368,13 @@ export function mountSurface(
     bend = ease(bend, speed, Math.abs(speed) > Math.abs(bend) ? 15 : 6)
 
     const floor = Math.floor(position)
-    const a = slots[wrap(floor, count)]
-    const b = slots[wrap(floor + 1, count)]
+    const frontIndex = wrap(floor, count)
+    const backIndex = wrap(floor + 1, count)
+    const a = slots[frontIndex]
+    const b = slots[backIndex]
     const first = a ?? b ?? slots.find(Boolean)
+    const progress = !staticMode && a && b && count > 1 ? position - floor : 0
     if (renderer && first && width && height && (visible || a || images[wrap(floor, count)]?.complete)) {
-      const progress = a && b && count > 1 ? position - floor : 0
       renderer.draw(first, b ?? first, progress, width, height, x, y, hover, bend, pull)
       if (!visible) onRendering(visible = true)
     }
@@ -354,6 +394,23 @@ export function mountSurface(
     clearTimeout(idleTimer)
     idleTimer = window.setTimeout(wake, resumeDelay + 32)
   }
+  function step(direction: number) {
+    if (drag) return
+    holdDrift()
+    clearTimeout(wheelTimer)
+    wheelTimer = 0
+    choose(Math.round(target) + direction)
+  }
+  function togglePlayback() {
+    if (drag || media.matches || !renderer) return
+    paused = !paused
+    onPaused(paused)
+    drift = undefined
+    resumeAt = 0
+    clearTimeout(wheelTimer)
+    wheelTimer = 0
+    choose(Math.round(target))
+  }
   function snapWheel() {
     if (!wheelTimer) return
     clearTimeout(wheelTimer)
@@ -365,10 +422,13 @@ export function mountSurface(
   }
   function wheel(event: WheelEvent) {
     if (event.ctrlKey || event.metaKey || drag) return
+    const vertical = Math.abs(event.deltaY) >= Math.abs(event.deltaX)
+    const page = document.scrollingElement
+    if (vertical && page && page.scrollHeight > page.clientHeight) return
     event.preventDefault()
     holdDrift()
     const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? height : 1
-    const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+    const delta = vertical ? event.deltaY : event.deltaX
     if (!wheelTimer) wheelStart = Math.round(target)
     choose(target + clamp(delta * unit / 220, -0.78, 0.78))
     clearTimeout(wheelTimer)
@@ -377,7 +437,7 @@ export function mountSurface(
   function track(event: PointerEvent) {
     const box = stage.getBoundingClientRect()
     const sheetWidth = Math.max(1, width)
-    const sheetHeight = sheetWidth / frameRatio
+    const sheetHeight = Math.max(1, height)
     const px = (event.clientX - box.left - width / 2) * 2 / sheetWidth
     const py = (height / 2 - (event.clientY - box.top)) * 2 / sheetHeight
     wantedX = clamp(px, -1, 1)
@@ -451,13 +511,7 @@ export function mountSurface(
     switch (event.key) {
       case ' ':
         event.preventDefault()
-        if (event.repeat || media.matches || !renderer) return
-        paused = !paused
-        drift = undefined
-        resumeAt = 0
-        clearTimeout(wheelTimer)
-        wheelTimer = 0
-        choose(current)
+        if (!event.repeat) togglePlayback()
         return
       case 'ArrowLeft': case 'ArrowUp': case 'PageUp': choose(current - 1); break
       case 'ArrowRight': case 'ArrowDown': case 'PageDown': choose(current + 1); break
@@ -528,7 +582,7 @@ export function mountSurface(
   observer.observe(stage)
   wake()
 
-  return () => {
+  function dispose() {
     listeners.abort()
     observer.disconnect()
     cancelAnimationFrame(raf)
@@ -537,4 +591,5 @@ export function mountSurface(
     images.forEach((image) => { image.onload = null; image.onerror = null })
     renderer?.dispose()
   }
+  return { step, togglePlayback, dispose }
 }

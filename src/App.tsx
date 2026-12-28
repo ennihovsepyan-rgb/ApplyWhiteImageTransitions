@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { mountSurface } from './surface'
 
 const artwork = [
@@ -15,29 +15,63 @@ const logoParts = [
   { file: '3d6deb59fd1aab22.svg', node: '591:678', slot: 'right-0 w-[26.06%]' },
 ]
 
+const artworkSteps = [
+  { direction: -1, label: 'Previous', icon: '←' },
+  { direction: 1, label: 'Next', icon: '→' },
+] as const
+
 function EventOverlay() {
   const [logoFailed, setLogoFailed] = useState(false)
+  const [storyOpen, setStoryOpen] = useState(false)
+  const story = useRef<HTMLElement>(null)
+  const storyBlur = useRef<HTMLDivElement>(null)
+
+  useLayoutEffect(() => {
+    const text = story.current
+    const blur = storyBlur.current
+    if (!storyOpen || !text || !blur) return
+
+    const alignBlur = () => {
+      const { left, top, width, height } = text.getBoundingClientRect()
+      Object.assign(blur.style, {
+        left: `${Math.max(0, left - 24)}px`,
+        top: `${Math.max(0, top - 16)}px`,
+        right: `${Math.max(0, document.documentElement.clientWidth - left - width - 24)}px`,
+        bottom: `${Math.max(0, document.documentElement.clientHeight - top - height - 16)}px`,
+      })
+    }
+    alignBlur()
+    const observer = new ResizeObserver(alignBlur)
+    observer.observe(text)
+    if (text.parentElement) observer.observe(text.parentElement)
+    window.addEventListener('resize', alignBlur)
+    return () => {
+      observer.disconnect()
+      window.removeEventListener('resize', alignBlur)
+    }
+  }, [storyOpen])
+
   return (
-    <header className="pointer-events-none relative z-10 grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 px-[clamp(12px,3.5vw,40px)] pt-[max(clamp(12px,3.5vw,40px),env(safe-area-inset-top))] pb-2 text-black [@media(min-width:640px)_and_(min-height:600px)]:absolute [@media(min-width:640px)_and_(min-height:600px)]:inset-x-0 [@media(min-width:640px)_and_(min-height:600px)]:top-0">
-      <div className="w-fit max-w-full bg-white px-1.5 py-1 font-mono text-sm leading-[1.12] tracking-[-0.035em] uppercase">
-        <time dateTime="2027-01-03T20:00">03/01/2027&nbsp; 20:00</time>
-        <div>
-          <a
-            href="https://www.google.com/maps/search/?api=1&amp;query=BACKYARD"
-            target="_blank"
-            rel="noopener noreferrer"
-            aria-label="BACKYARD — search Google Maps (opens in a new tab)"
-            className="pointer-events-auto relative inline-block underline decoration-1 underline-offset-2 after:absolute after:inset-x-0 after:top-1/2 after:h-11 after:min-w-11 after:-translate-y-1/2 after:content-[''] hover:bg-black hover:text-white focus-visible:outline-black"
-          >
-            BACKYARD
-          </a>
-        </div>
-        <p>PLEASE LET ME KNOW IF YOU CAN&apos;T MAKE IT.</p>
-      </div>
-      <div className="mt-1 w-[clamp(54px,10vw,92px)]" data-node-id="591:669">
-        <div role="img" aria-label="EAH logo" className="relative aspect-[1024/354] [filter:drop-shadow(0_0_0.7px_#222)_drop-shadow(0_1px_1px_#222b)]">
+    <>
+    {storyOpen && (
+      <div
+        ref={storyBlur}
+        aria-hidden="true"
+        className="pointer-events-none fixed z-10 backdrop-blur-md [mask-composite:intersect] [mask-image:linear-gradient(to_right,transparent,black_24px,black_calc(100%_-_24px),transparent),linear-gradient(to_bottom,transparent,black_16px,black_calc(100%_-_16px),transparent)]"
+      />
+    )}
+    <header className="pointer-events-none fixed inset-x-0 top-0 z-20 grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-[0.65em] pr-[max(clamp(14px,5vw,32px),env(safe-area-inset-right))] pl-[max(clamp(14px,5vw,32px),env(safe-area-inset-left))] pt-[max(clamp(14px,5vw,32px),env(safe-area-inset-top))] font-mono text-[clamp(9px,2.45vw,12px)] leading-[0.98] font-normal tracking-[-0.025em] text-white uppercase mix-blend-difference">
+      {storyOpen ? (
+        <section ref={story} id="ticket-story" aria-label="Ticket design story" className="col-span-2 col-start-1 row-start-1 min-w-0">
+          <p className="before:float-right before:h-[1lh] before:w-13 before:content-['']">My phone was stolen. I spent half the year in Spanish banks. One of them handed me a ticket numbered EN32.</p>
+          <p>I corrected the number.</p>
+          <p>Apparently, it&apos;s finally my turn.</p>
+        </section>
+      ) : (
+      <>
+      <div role="img" aria-label="EAH logo" data-node-id="591:669" className="relative col-start-1 row-start-1 aspect-[1846/620.365] h-[calc(2lh+1cap)] -translate-y-[0.04em]">
           {logoFailed ? (
-            <span aria-hidden="true" className="absolute inset-0 grid place-items-center font-mono text-xs text-white">EAH</span>
+            <span aria-hidden="true">EAH</span>
           ) : logoParts.map(({ file, node, slot }) => (
             <img
               key={node}
@@ -45,51 +79,86 @@ function EventOverlay() {
               src={`${import.meta.env.BASE_URL}assets/${file}`}
               alt=""
               draggable={false}
-              className={`absolute top-[1.3%] block h-auto ${slot}`}
+              className={`absolute top-0 block h-auto ${slot}`}
               onError={() => setLogoFailed(true)}
             />
           ))}
-        </div>
       </div>
+      <div className="col-start-2 row-start-1 min-w-0">
+        <p className="pr-[14ch]">[EN30] <time dateTime="2027-01-03T20:00">03/01/2027 — 20:00</time></p>
+        <p>
+          LOCATION:{' '}
+          <a
+            href="https://www.google.com/maps/search/?api=1&amp;query=BACKYARD"
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label="BACKYARD — search Google Maps (opens in a new tab)"
+            className="pointer-events-auto relative inline-block min-w-11 underline decoration-1 underline-offset-1 after:absolute after:inset-x-0 after:top-1/2 after:h-11 after:-translate-y-1/2 after:content-[''] hover:decoration-2"
+          >
+            BACKYARD
+          </a>
+        </p>
+        <p>PLEASE RSVP IF YOU CAN&apos;T MAKE IT.</p>
+      </div>
+      </>
+      )}
+      <button
+        type="button"
+        aria-expanded={storyOpen}
+        aria-controls={storyOpen ? 'ticket-story' : undefined}
+        onClick={() => setStoryOpen((open) => !open)}
+        className="pointer-events-auto relative col-start-2 row-start-1 min-w-11 self-start justify-self-end text-right whitespace-nowrap uppercase underline-offset-2 after:absolute after:inset-x-0 after:top-0 after:h-11 after:content-[''] hover:underline"
+      >
+        {storyOpen ? '[CLOSE]' : '[TICKET DSGN]'}
+      </button>
     </header>
+    </>
   )
 }
 
 export default function App() {
   const stage = useRef<HTMLElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
+  const surface = useRef<ReturnType<typeof mountSurface> | null>(null)
   const [index, setIndex] = useState(0)
   const [announcement, setAnnouncement] = useState('')
   const [rendering, setRendering] = useState(false)
+  const [paused, setPaused] = useState(false)
   const [failed, setFailed] = useState<ReadonlySet<number>>(() => new Set())
 
   useEffect(() => {
     if (stage.current && canvas.current) {
-      return mountSurface(stage.current, canvas.current, artwork, (next, automatic) => {
+      const controls = mountSurface(stage.current, canvas.current, artwork, (next, automatic) => {
         setIndex(next)
         if (!automatic) setAnnouncement(artwork[next].name)
-      }, setRendering)
+      }, setRendering, setPaused)
+      surface.current = controls
+      return () => {
+        surface.current = null
+        controls.dispose()
+      }
     }
   }, [])
 
   const fallback = [index, ...artwork.keys()].find((i) => !failed.has(i))
   const current = artwork[fallback ?? index]
 
-  return (<div className="relative grid h-dvh grid-rows-[auto_minmax(0,1fr)] overflow-hidden bg-white">
+  return (<div className="relative isolate h-dvh w-full bg-white">
     <EventOverlay />
     <main
+      id="ticket-artwork"
       ref={stage}
       tabIndex={0}
       aria-label="EN30 ticket artwork"
       aria-describedby="artwork-instructions"
-      className="relative isolate min-h-0 min-w-0 touch-none cursor-grab select-none overflow-hidden bg-white outline-none active:cursor-grabbing focus-visible:outline-solid focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-black [@media(min-width:640px)_and_(min-height:600px)]:absolute [@media(min-width:640px)_and_(min-height:600px)]:inset-0"
+      className="absolute inset-0 touch-pinch-zoom cursor-grab select-none overflow-hidden outline-none active:cursor-grabbing focus-visible:outline-solid focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-black"
     >
       <p id="artwork-instructions" className="sr-only">
         BBVA. Su juventud ha caducado. EN30 Sin Retorno. 03/01/2027, 20:00:00.
-        Drag, scroll, or use the arrow keys to change the composition. Press Space to pause or resume automatic motion.
+        Swipe, drag, scroll, or use the arrow keys to change the composition. Press Space to pause or resume automatic motion.
       </p>
       <p className="sr-only" aria-live="polite">{announcement}</p>
-      {fallback !== undefined && (
+      {fallback !== undefined ? (
         <img
           key={current.node}
           data-node-id={current.node}
@@ -98,15 +167,37 @@ export default function App() {
           draggable={false}
           fetchPriority={index === 0 ? 'high' : 'auto'}
           onError={() => setFailed((previous) => new Set(previous).add(fallback))}
-          className="pointer-events-none absolute inset-x-0 top-0 h-auto w-full [mask-image:linear-gradient(to_bottom,black_72%,transparent_100%)] [-webkit-mask-image:linear-gradient(to_bottom,black_72%,transparent_100%)]"
+          className="pointer-events-none absolute inset-0 size-full object-contain"
         />
-      )}
+      ) : <p className="absolute inset-0 grid place-items-center p-4 text-center font-mono text-sm">The ticket artwork couldn’t load.</p>}
       <canvas
         ref={canvas}
         aria-hidden="true"
         className={`pointer-events-none absolute inset-0 block size-full ${rendering ? '' : 'invisible'}`}
       />
     </main>
+    <footer aria-label="Artwork controls" className="pointer-events-none fixed inset-x-0 bottom-0 z-20 flex flex-wrap items-center justify-center gap-x-1 pr-[max(12px,env(safe-area-inset-right))] pl-[max(12px,env(safe-area-inset-left))] pb-[max(12px,env(safe-area-inset-bottom))] font-mono text-[clamp(9px,2.45vw,12px)] leading-[0.98] tracking-[-0.025em] text-white uppercase mix-blend-difference">
+      {artworkSteps.map(({ direction, label, icon }) => (
+        <button
+          key={direction}
+          type="button"
+          aria-label={`${label} artwork`}
+          aria-controls="ticket-artwork"
+          onClick={() => surface.current?.step(direction)}
+          className={`pointer-events-auto inline-flex min-h-11 min-w-11 items-center justify-center gap-0.5 px-1 uppercase underline-offset-4 hover:underline ${direction < 0 ? 'order-first' : 'order-last'}`}
+        >
+          {direction < 0 && <span aria-hidden="true">{icon}</span>}
+          {label}
+          {direction > 0 && <span aria-hidden="true">{icon}</span>}
+        </button>
+      ))}
+      <span aria-label={`Artwork ${index + 1} of ${artwork.length}`} className="whitespace-nowrap tabular-nums">{index + 1}/{artwork.length}</span>
+      {rendering && (
+        <button type="button" onClick={() => surface.current?.togglePlayback()} aria-controls="ticket-artwork" className="pointer-events-auto min-h-11 min-w-11 px-1 uppercase underline-offset-4 hover:underline motion-reduce:hidden">
+          {paused ? 'Play' : 'Pause'}
+        </button>
+      )}
+    </footer>
   </div>
   )
 }
