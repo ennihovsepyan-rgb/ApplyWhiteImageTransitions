@@ -59,7 +59,12 @@ function DebugOverlay({ surfaceRef }: { surfaceRef: React.RefObject<ReturnType<t
   }, [])
 
   useEffect(() => {
-    setBarHeight(bar.current?.getBoundingClientRect().height ?? 0)
+    if (!bar.current) return
+    const update = () => setBarHeight(bar.current?.getBoundingClientRect().height ?? 0)
+    update()
+    const observer = new ResizeObserver(update)
+    observer.observe(bar.current)
+    return () => observer.disconnect()
   }, [])
 
   // Pull the shader's own live interaction state (the same values driving the
@@ -90,11 +95,11 @@ function DebugOverlay({ surfaceRef }: { surfaceRef: React.RefObject<ReturnType<t
       </div>
       {pointer && (
         <>
-          <div aria-hidden="true" className="pointer-events-none fixed z-50 inset-x-0 h-px bg-black/35" style={{ top: pointer.y }} />
-          <div aria-hidden="true" className="pointer-events-none fixed z-50 w-px bg-black/35" style={{ left: pointer.x, top: barHeight, bottom: 0 }} />
+          <div aria-hidden="true" className="pointer-events-none fixed z-50 inset-x-0 h-px bg-black/25" style={{ top: pointer.y }} />
+          <div aria-hidden="true" className="pointer-events-none fixed z-50 w-px bg-black/25" style={{ left: pointer.x, top: barHeight, bottom: 0 }} />
           <div
             aria-hidden="true"
-            className="pointer-events-none fixed z-50 text-[11px] leading-none text-black/70"
+            className="pointer-events-none fixed z-50 text-[15px] leading-none font-normal text-black/70"
             style={{ left: pointer.x, top: pointer.y, transform: 'translate(-50%, -50%)' }}
           >
             +
