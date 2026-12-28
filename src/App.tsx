@@ -188,7 +188,7 @@ function EventOverlay() {
             target="_blank"
             rel="noopener noreferrer"
             aria-label="BACKYARD — search Google Maps (opens in a new tab)"
-            className="pointer-events-auto relative inline-block min-w-11 underline decoration-1 underline-offset-1 after:absolute after:inset-x-0 after:top-1/2 after:h-11 after:-translate-y-1/2 after:content-[''] hover:decoration-2"
+            className="pointer-events-auto isolate relative inline-block min-w-11 underline decoration-1 underline-offset-1 after:absolute after:inset-x-0 after:top-1/2 after:h-11 after:-translate-y-1/2 after:content-[''] hover:decoration-2"
           >
             BACKYARD
           </a>
@@ -202,7 +202,7 @@ function EventOverlay() {
         aria-expanded={storyOpen}
         aria-controls={storyOpen ? 'ticket-story' : undefined}
         onClick={() => setStoryOpen((open) => !open)}
-        className="pointer-events-auto relative col-start-2 row-start-1 min-w-11 self-start justify-self-end text-right whitespace-nowrap uppercase underline-offset-2 after:absolute after:inset-x-0 after:top-0 after:h-11 after:content-[''] hover:underline"
+        className="pointer-events-auto isolate relative col-start-2 row-start-1 min-w-11 self-start justify-self-end text-right whitespace-nowrap uppercase underline-offset-2 after:absolute after:inset-x-0 after:top-0 after:h-11 after:content-[''] hover:underline"
       >
         {storyOpen ? '[CLOSE]' : '[TICKET DSGN]'}
       </button>
@@ -317,7 +317,7 @@ export default function App() {
           aria-label={`${label} artwork`}
           aria-controls="ticket-artwork"
           onClick={() => surface.current?.step(direction)}
-          className={`pointer-events-auto inline-flex min-h-11 min-w-11 items-center justify-center gap-0.5 px-1 uppercase underline-offset-4 hover:underline ${direction < 0 ? 'order-first' : 'order-last'}`}
+          className={`pointer-events-auto isolate inline-flex min-h-11 min-w-11 items-center justify-center gap-0.5 px-1 uppercase underline-offset-4 hover:underline ${direction < 0 ? 'order-first' : 'order-last'}`}
         >
           {direction < 0 && <span aria-hidden="true">{icon}</span>}
           {label}
@@ -326,7 +326,7 @@ export default function App() {
       ))}
       <span aria-label={`Artwork ${index + 1} of ${artwork.length}`} className="whitespace-nowrap tabular-nums">{index + 1}/{artwork.length}</span>
       {rendering && (
-        <button type="button" onClick={() => surface.current?.togglePlayback()} aria-controls="ticket-artwork" className="pointer-events-auto min-h-11 min-w-11 px-1 uppercase underline-offset-4 hover:underline motion-reduce:hidden">
+        <button type="button" onClick={() => surface.current?.togglePlayback()} aria-controls="ticket-artwork" className="pointer-events-auto isolate min-h-11 min-w-11 px-1 uppercase underline-offset-4 hover:underline motion-reduce:hidden">
           {paused ? 'Play' : 'Pause'}
         </button>
       )}
