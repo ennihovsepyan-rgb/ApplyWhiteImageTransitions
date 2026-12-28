@@ -22,14 +22,24 @@ function DebugOverlay() {
 
   // A visible crosshair that follows the actual finger/mouse position, with live
   // coordinates, so it's possible to see exactly where a touch lands relative to
-  // the measured boundary instead of only reading numbers after the fact.
+  // the measured boundary instead of only reading numbers after the fact. Pointer
+  // events alone can get redirected once the ticket stage captures the pointer
+  // mid-drag, so also track raw touch events directly as a reliable fallback.
   useEffect(() => {
-    const move = (event: PointerEvent) => setPointer({ x: event.clientX, y: event.clientY })
-    window.addEventListener('pointermove', move, { passive: true })
-    window.addEventListener('pointerdown', move, { passive: true })
+    const fromPointer = (event: PointerEvent) => setPointer({ x: event.clientX, y: event.clientY })
+    const fromTouch = (event: TouchEvent) => {
+      const touch = event.touches[0] ?? event.changedTouches[0]
+      if (touch) setPointer({ x: touch.clientX, y: touch.clientY })
+    }
+    window.addEventListener('pointermove', fromPointer, { passive: true, capture: true })
+    window.addEventListener('pointerdown', fromPointer, { passive: true, capture: true })
+    window.addEventListener('touchstart', fromTouch, { passive: true, capture: true })
+    window.addEventListener('touchmove', fromTouch, { passive: true, capture: true })
     return () => {
-      window.removeEventListener('pointermove', move)
-      window.removeEventListener('pointerdown', move)
+      window.removeEventListener('pointermove', fromPointer, true)
+      window.removeEventListener('pointerdown', fromPointer, true)
+      window.removeEventListener('touchstart', fromTouch, true)
+      window.removeEventListener('touchmove', fromTouch, true)
     }
   }, [])
 
@@ -70,16 +80,27 @@ function DebugOverlay() {
         {info}
       </div>
       {pointer && (
-        <div
-          aria-hidden="true"
-          className="pointer-events-none fixed z-50"
-          style={{ left: pointer.x, top: pointer.y, transform: 'translate(-50%, -50%)' }}
-        >
-          <div className="text-center text-base leading-none text-red-600">+</div>
-          <div className="mt-0.5 whitespace-nowrap rounded bg-black/70 px-1 font-mono text-[9px] leading-tight text-white">
+        <>
+          <div aria-hidden="true" className="pointer-events-none fixed z-50 inset-x-0 h-px bg-red-600" style={{ top: pointer.y }} />
+          <div aria-hidden="true" className="pointer-events-none fixed z-50 inset-y-0 w-px bg-red-600" style={{ left: pointer.x }} />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none fixed z-50"
+            style={{ left: pointer.x, top: pointer.y, transform: 'translate(-50%, -50%)' }}
+          >
+            <div className="text-center text-base leading-none text-red-600">+</div>
+          </div>
+          <div
+            aria-hidden="true"
+            className="pointer-events-none fixed z-50 whitespace-nowrap rounded bg-black/70 px-1 font-mono text-[9px] leading-tight text-white"
+            style={{
+              left: Math.min(pointer.x + 8, window.innerWidth - 70),
+              top: Math.min(pointer.y + 8, window.innerHeight - 16),
+            }}
+          >
             {Math.round(pointer.x)}, {Math.round(pointer.y)}
           </div>
-        </div>
+        </>
       )}
     </>
   )
