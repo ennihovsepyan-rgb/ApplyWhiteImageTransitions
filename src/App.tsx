@@ -344,27 +344,41 @@ export default function App() {
       />
       <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-black/10" />
     </main>
-    <footer id="app-footer" aria-label="Artwork controls" className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex flex-wrap items-center justify-center gap-x-1 pr-[max(4px,env(safe-area-inset-right))] pl-[max(4px,env(safe-area-inset-left))] pb-[max(12px,env(safe-area-inset-bottom))] font-mono text-[clamp(9px,2.45vw,12px)] leading-[0.98] tracking-[-0.025em] text-white uppercase mix-blend-difference">
-      {artworkSteps.map(({ direction, label, icon }) => (
+    <footer id="app-footer" aria-label="Artwork controls" className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex flex-wrap items-center justify-between gap-x-1 pr-[max(4px,env(safe-area-inset-right))] pl-[max(4px,env(safe-area-inset-left))] pb-[max(12px,env(safe-area-inset-bottom))] font-mono text-[clamp(9px,2.45vw,12px)] leading-[0.98] tracking-[-0.025em] text-white uppercase mix-blend-difference">
+      {artworkSteps.filter(({ direction }) => direction < 0).map(({ direction, label, icon }) => (
         <button
           key={direction}
           type="button"
           aria-label={`${label} artwork`}
           aria-controls="ticket-artwork"
           onClick={() => surface.current?.step(direction)}
-          className={`pointer-events-auto isolate inline-flex min-h-11 min-w-11 items-center justify-center gap-0.5 px-1 uppercase underline-offset-4 hover:underline ${direction < 0 ? 'order-first' : 'order-last'}`}
+          className="pointer-events-auto isolate inline-flex min-h-11 min-w-11 items-center justify-center gap-0.5 px-1 uppercase underline-offset-4 hover:underline"
         >
-          {direction < 0 && <span aria-hidden="true">{icon}</span>}
+          <span aria-hidden="true">{icon}</span>
           {label}
-          {direction > 0 && <span aria-hidden="true">{icon}</span>}
         </button>
       ))}
-      <span aria-label={`Artwork ${index + 1} of ${artwork.length}`} className="whitespace-nowrap tabular-nums">{index + 1}/{artwork.length}</span>
-      {rendering && (
-        <button type="button" onClick={() => surface.current?.togglePlayback()} aria-controls="ticket-artwork" className="pointer-events-auto isolate min-h-11 min-w-11 px-1 uppercase underline-offset-4 hover:underline motion-reduce:hidden">
-          {paused ? 'Play' : 'Pause'}
+      <div className="flex items-center gap-x-1">
+        <span aria-label={`Artwork ${index + 1} of ${artwork.length}`} className="whitespace-nowrap tabular-nums">{index + 1}/{artwork.length}</span>
+        {rendering && (
+          <button type="button" onClick={() => surface.current?.togglePlayback()} aria-controls="ticket-artwork" className="pointer-events-auto isolate min-h-11 min-w-11 px-1 uppercase underline-offset-4 hover:underline motion-reduce:hidden">
+            {paused ? 'Play' : 'Pause'}
+          </button>
+        )}
+      </div>
+      {artworkSteps.filter(({ direction }) => direction > 0).map(({ direction, label, icon }) => (
+        <button
+          key={direction}
+          type="button"
+          aria-label={`${label} artwork`}
+          aria-controls="ticket-artwork"
+          onClick={() => surface.current?.step(direction)}
+          className="pointer-events-auto isolate inline-flex min-h-11 min-w-11 items-center justify-center gap-0.5 px-1 uppercase underline-offset-4 hover:underline"
+        >
+          {label}
+          <span aria-hidden="true">{icon}</span>
         </button>
-      )}
+      ))}
     </footer>
   </div>
   )

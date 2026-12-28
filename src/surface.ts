@@ -206,8 +206,9 @@ void main() {
   vec3 front = printSample(uFront, uFrontFit, outgoing, motion, light);
   vec3 back = printSample(uBack, uBackFit, incoming, motion, light);
   float blend = backWeight / max(0.0001, frontWeight + backWeight);
-  // At the center use the stronger print instead of double-exposing its lettering.
-  blend = mix(step(0.5, blend), blend, outer);
+  // At the center favor the stronger print instead of double-exposing its lettering,
+  // but ease across the midpoint instead of an instant swap, which read as a hard line.
+  blend = mix(smoothstep(0.42, 0.58, blend), blend, outer);
   vec3 image = mix(front, back, blend);
   float protectedCoverage = mix(min(1.0, (frontWeight + backWeight) * 8.0), coverage, light);
   color = vec4(applyGrain(mix(vec3(1.0), paperLight(image, whiteLift), protectedCoverage), uv), 1.0);
