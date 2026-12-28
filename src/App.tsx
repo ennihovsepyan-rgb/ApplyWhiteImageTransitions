@@ -70,36 +70,20 @@ function DebugOverlay() {
       window.removeEventListener('scroll', update)
     }
   }, [])
+  const coords = pointer ? `x:${Math.round(pointer.x)} y:${Math.round(pointer.y)}` : 'x:- y:-'
   return (
     <>
       <div ref={safeBottomProbe} aria-hidden="true" className="pointer-events-none fixed bottom-0 left-0 w-px opacity-0" style={{ height: 'env(safe-area-inset-bottom)' }} />
       <div
         aria-hidden="true"
-        className="pointer-events-none fixed inset-x-0 top-0 z-50 overflow-hidden text-nowrap bg-yellow-300 px-1 font-mono text-[9px] leading-[14px] text-black"
+        className="pointer-events-none fixed inset-x-0 top-0 z-50 overflow-hidden whitespace-pre bg-yellow-300 px-1 font-mono text-[9px] leading-[14px] text-black"
       >
-        {info}
+        {info}{'\n'}{coords}
       </div>
       {pointer && (
         <>
-          <div aria-hidden="true" className="pointer-events-none fixed z-50 inset-x-0 h-px bg-red-600" style={{ top: pointer.y }} />
-          <div aria-hidden="true" className="pointer-events-none fixed z-50 inset-y-0 w-px bg-red-600" style={{ left: pointer.x }} />
-          <div
-            aria-hidden="true"
-            className="pointer-events-none fixed z-50"
-            style={{ left: pointer.x, top: pointer.y, transform: 'translate(-50%, -50%)' }}
-          >
-            <div className="text-center text-base leading-none text-red-600">+</div>
-          </div>
-          <div
-            aria-hidden="true"
-            className="pointer-events-none fixed z-50 whitespace-nowrap rounded bg-black/70 px-1 font-mono text-[9px] leading-tight text-white"
-            style={{
-              left: Math.min(pointer.x + 8, window.innerWidth - 70),
-              top: Math.min(pointer.y + 8, window.innerHeight - 16),
-            }}
-          >
-            {Math.round(pointer.x)}, {Math.round(pointer.y)}
-          </div>
+          <div aria-hidden="true" className="pointer-events-none fixed z-50 inset-x-0 h-px bg-black/40" style={{ top: pointer.y }} />
+          <div aria-hidden="true" className="pointer-events-none fixed z-50 inset-y-0 w-px bg-black/40" style={{ left: pointer.x }} />
         </>
       )}
     </>
