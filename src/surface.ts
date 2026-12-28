@@ -22,56 +22,95 @@ uniform float uTension;
 uniform float uPull;
 uniform float uProgress;
 
-vec3 printSample(sampler2D sheet, vec2 fit, vec2 point, vec2 dx, vec2 dy,
-                 float travel, float side, float screenEdge) {
-  vec2 source = (point - 0.5) / fit + 0.5;
-  if (any(lessThan(source, vec2(0.0))) || any(greaterThan(source, vec2(1.0)))) return vec3(1.0);
-  float printEdge = smoothstep(0.28, 0.49, abs(point.x - 0.5));
-  // Keep the lettering on each print sharp, and turn down the fold as it crosses the viewport center.
-  float response = printEdge * screenEdge;
-  if (response == 0.0 || travel + uPresence + uPull + abs(uTension) == 0.0) {
-    vec4 ink = textureGrad(sheet, source, dx / fit, dy / fit);
-    return mix(vec3(1.0), ink.rgb, ink.a);
-  }
+// Apply White Image Transitions 1: defocus the print edges into a shared white field.
+vec3 printSample(sampler2D sheet, vec2 fit, vec2 point, float motion, float effect) {
+  vec2 uv = (point - 0.5) / fit + 0.5;
+  float side = min(uv.x, 1.0 - uv.x);
+  float mist = effect * (1.0 - smoothstep(0.0, mix(0.09, 0.16, motion), side));
+  vec4 ink = texture(sheet, uv, mist * mix(2.0, 4.3, motion));
+  if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) return vec3(1.0);
+  return mix(vec3(1.0), ink.rgb, ink.a * (1.0 - mist));
+}
 
-  float verticalPin = 4.0 * point.y * (1.0 - point.y);
-  vec2 pointer = vec2(uPointer.x, -uPointer.y) * 0.5 + 0.5;
-  vec2 delta = vUv - pointer;
-  float lens = exp(-dot(delta, delta) * 16.0);
-  float density = 1.0 - dot(textureLod(sheet, source, 6.0).rgb, vec3(0.2126, 0.7152, 0.0722));
-  float bow = 0.024 * sin(point.y * 6.0 + density * 2.6);
-  float fold = travel * exp(-abs(side + bow) * 12.0);
-  float crest = travel * exp(-abs(side) * 33.0);
-  float shear = 0.018 * uTension * (2.0 * point.x - 1.0)
-              - delta.y * lens * (0.045 * uPresence + 0.037 * uPull)
-              + fold * (0.040 * sin(side * 17.0 - point.y * 6.0) + 0.055 * (density - 0.5));
-  source.y += verticalPin * response * shear / fit.y;
+vec3 paperLight(vec3 ink, float exposure) {
+  float luminance = dot(ink, vec3(0.2126, 0.7152, 0.0722));
+  float highlight = mix(0.56, 1.0, smoothstep(0.08, 0.85, luminance));
+  return 1.0 - (1.0 - ink) * (1.0 - clamp(exposure * highlight, 0.0, 1.0));
+}
 
-  float mist = response * (0.66 * fold + 0.34 * crest + lens * (0.13 * uPresence + 0.13 * uPull));
-  float blur = 1.0 + 7.0 * mist;
-  vec4 ink = textureGrad(sheet, source, dx * blur / fit, dy * blur / fit);
-  vec3 paper = mix(vec3(1.0), ink.rgb, ink.a);
-  float luminance = dot(paper, vec3(0.2126, 0.7152, 0.0722));
-  // Lift highlights first, like the reference's white field, without exposing blank margins.
-  float lift = clamp(mist * mix(0.58, 1.0, smoothstep(0.08, 0.85, luminance)), 0.0, 0.86);
-  return mix(paper, vec3(1.0), lift);
+float paperEdge(vec2 point, vec2 fit, float width, float motion, float lean) {
+  vec2 uv = (point - 0.5) / fit + 0.5;
+  vec2 inside = min(uv, 1.0 - uv);
+  if (min(inside.x, inside.y) < 0.0) return 0.0;
+  float distanceToEdge = min(inside.x, inside.y * 1.24);
+  float radial = length((uv - vec2(0.5 + lean, 0.5)) * vec2(1.05, 0.89));
+  float vignette = 1.0 - smoothstep(0.26, 0.65, radial);
+  return mix(1.0, smoothstep(0.0, width, distanceToEdge) * vignette, motion);
+}
+
+float density(sampler2D sheet, vec2 point, vec2 fit) {
+  vec2 source = clamp((point - 0.5) / fit + 0.5, 0.0, 1.0);
+  return 1.0 - dot(textureLod(sheet, source, 6.0).rgb, vec3(0.2126, 0.7152, 0.0722));
 }
 
 void main() {
-  // Adjacent prints share one horizontal strip; translation never changes their scale.
-  vec2 dx = dFdx(vUv);
-  vec2 dy = dFdy(vUv);
-  vec2 point = vUv + vec2(uProgress, 0.0);
-  float side = point.x - 1.0;
-  float travel = 4.0 * uProgress * (1.0 - uProgress);
-  float screenEdge = mix(0.18, 1.0, smoothstep(0.18, 0.45, abs(vUv.x - 0.5)));
-  // No compositing between prints: only this narrow, moving band of paper light softens the seam.
-  if (side < 0.0 || uProgress == 0.0) {
-    color = vec4(printSample(uFront, uFrontFit, point, dx, dy, travel, side, screenEdge), 1.0);
-  } else {
-    point.x -= 1.0;
-    color = vec4(printSample(uBack, uBackFit, point, dx, dy, travel, side, screenEdge), 1.0);
+  float progress = uProgress;
+  vec2 uv = vUv;
+  vec2 p = uv - 0.5;
+  // Keep the full reference effect at the sides, with a wide, gently eased protection zone around the type.
+  float outer = smoothstep(0.25, 0.45, abs(p.x));
+  float warp = mix(0.06, 1.0, outer);
+  float light = mix(0.14, 1.0, outer);
+  if (progress == 0.0 && uPresence == 0.0 && uTension == 0.0 && uPull == 0.0) {
+    color = vec4(printSample(uFront, uFrontFit, uv, 0.0, light), 1.0);
+    return;
   }
+  float travel = 4.0 * progress * (1.0 - progress);
+  vec2 pointer = vec2(uPointer.x, -uPointer.y) * 0.5 + 0.5;
+  vec2 delta = uv - pointer;
+  float lens = exp(-dot(delta, delta) * 12.0);
+  float interior = 16.0 * uv.x * (1.0 - uv.x) * uv.y * (1.0 - uv.y);
+  float ink = mix(density(uFront, uv, uFrontFit), density(uBack, uv, uBackFit), progress);
+  float strength = travel * 0.85 + uPresence * 0.31 + uPull * 0.23 + abs(uTension) * 0.14;
+
+  float edge = smoothstep(0.0, 0.52, abs(p.x));
+  vec2 pinned = 1.0 - 4.0 * p * p;
+  vec2 displacement = vec2(p.x * edge * 0.36, -p.y * edge * 0.64) * strength * pinned;
+  displacement += interior * lens * uPresence * vec2(-delta.x * 0.16, -delta.y * (0.12 + ink * 0.35));
+  displacement.y += interior * (ink - 0.25) * (travel * 0.14 + abs(uTension) * 0.055);
+  displacement.x += interior * uTension * (0.046 + 0.024 * sin(uv.y * 5.2));
+  vec2 q = uv + displacement * warp;
+
+  // Two prints translate through the original curved matte; the viewport geometry never zooms.
+  float sweep = 0.67;
+  float bow = sin(p.y * 3.3 + ink * 1.7) * travel * 0.065 * warp;
+  float vertical = 0.035 * travel * p.y * warp;
+  vec2 outgoing = q + vec2(sweep * progress + bow, vertical);
+  vec2 incoming = q - vec2(sweep * (1.0 - progress) - bow, vertical);
+  float motion = clamp(travel * 0.94 + uPresence * 0.23 + uPull * 0.17 + abs(uTension) * 0.24, 0.0, 1.0);
+  float margin = 0.025 + travel * 0.17 + abs(uTension) * 0.034;
+  float pointerLight = lens * (0.08 * uPresence + 0.08 * uPull);
+
+  if (progress <= 0.0) {
+    float coverage = mix(1.0, paperEdge(q, uFrontFit, margin, motion, 0.0), light);
+    vec3 paper = printSample(uFront, uFrontFit, q, motion, light);
+    color = vec4(mix(vec3(1.0), paperLight(paper, pointerLight * light), coverage), 1.0);
+    return;
+  }
+  float frontWeight = paperEdge(outgoing, uFrontFit, margin, motion, -0.10 * travel)
+                    * (1.0 - smoothstep(0.32, 1.0, progress));
+  float backWeight = paperEdge(incoming, uBackFit, margin, motion, 0.10 * travel)
+                   * smoothstep(0.0, 0.68, progress);
+  float coverage = 1.0 - (1.0 - frontWeight) * (1.0 - backWeight);
+  float whiteLift = (pointerLight + travel * (0.16 + 0.32 * (1.0 - coverage))) * light;
+  vec3 front = printSample(uFront, uFrontFit, outgoing, motion, light);
+  vec3 back = printSample(uBack, uBackFit, incoming, motion, light);
+  float blend = backWeight / max(0.0001, frontWeight + backWeight);
+  // At the center use the stronger print instead of double-exposing its lettering.
+  blend = mix(step(0.5, blend), blend, outer);
+  vec3 image = mix(front, back, blend);
+  float protectedCoverage = mix(min(1.0, (frontWeight + backWeight) * 8.0), coverage, light);
+  color = vec4(mix(vec3(1.0), paperLight(image, whiteLift), protectedCoverage), 1.0);
 }`
 
 const frameRatio = 900 / 1027
