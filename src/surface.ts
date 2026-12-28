@@ -46,11 +46,10 @@ vec3 edgeTexture(sampler2D sheet, vec2 uv, float lod) {
   float direction = 1.0 - 2.0 * edge;
   float inward = (uv.y - edge) * direction;
   vec2 anchor = vec2(uv.x, edge + direction * 0.016);
-  // Sample the real print at its own resolution right up to its physical edge — no
-  // blending toward a nearby row beforehand, which smeared genuine edge detail (e.g. a
-  // scratch mark near the bottom of a portrait) into a soft, floating-looking stain.
-  // Synthesis only starts once truly past the edge, below.
-  if (inward >= 0.0) return onPaper(textureLod(sheet, uv, lod));
+  if (inward >= 0.024) return onPaper(textureLod(sheet, uv, lod));
+  if (inward >= 0.0) {
+    return onPaper(textureLod(sheet, mix(anchor, uv, smoothstep(0.0, 0.024, inward)), lod));
+  }
   float distance = -inward;
   float develop = 1.0 - exp(-distance * 13.0);
   vec2 grainUV = vec2(uv.x, distance + edge * 2.37);
