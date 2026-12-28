@@ -18,21 +18,28 @@ const logoParts = [
 function DebugOverlay() {
   const [info, setInfo] = useState('')
   const probe = useRef<HTMLDivElement>(null)
+  const safeBottomProbe = useRef<HTMLDivElement>(null)
   useEffect(() => {
+    const rect = (el: Element | null) => {
+      if (!el) return 'n/a'
+      const r = el.getBoundingClientRect()
+      return `t${Math.round(r.top)} b${Math.round(r.bottom)} h${Math.round(r.height)}`
+    }
     const update = () => {
       const vv = window.visualViewport
       const probeHeight = probe.current?.getBoundingClientRect().height
+      const safeBottom = safeBottomProbe.current?.getBoundingClientRect().height
+      const root = document.getElementById('app-root')
+      const main = document.getElementById('ticket-artwork')
+      const footer = document.getElementById('app-footer')
+      const canvas = main?.querySelector('canvas') ?? null
       setInfo([
-        `innerHeight: ${window.innerHeight}`,
-        `innerWidth: ${window.innerWidth}`,
-        `vv.height: ${vv ? Math.round(vv.height) : 'n/a'}`,
-        `vv.width: ${vv ? Math.round(vv.width) : 'n/a'}`,
-        `vv.offsetTop: ${vv ? Math.round(vv.offsetTop) : 'n/a'}`,
-        `docEl.clientHeight: ${document.documentElement.clientHeight}`,
-        `100dvh probe: ${probeHeight ? Math.round(probeHeight) : 'n/a'}`,
-        `dpr: ${window.devicePixelRatio}`,
-        `scrollY: ${window.scrollY}`,
-      ].join(' | '))
+        `innerH: ${window.innerHeight} vv.h: ${vv ? Math.round(vv.height) : 'n/a'} dvhProbe: ${probeHeight ? Math.round(probeHeight) : 'n/a'} safeBottom: ${safeBottom ? Math.round(safeBottom) : 'n/a'}`,
+        `root: ${rect(root)}`,
+        `main: ${rect(main)}`,
+        `canvas: ${rect(canvas)}`,
+        `footer: ${rect(footer)}`,
+      ].join('\n'))
     }
     update()
     const id = window.setInterval(update, 500)
@@ -49,9 +56,10 @@ function DebugOverlay() {
   return (
     <>
       <div ref={probe} aria-hidden="true" className="pointer-events-none fixed top-0 left-0 h-dvh w-px opacity-0" />
+      <div ref={safeBottomProbe} aria-hidden="true" className="pointer-events-none fixed bottom-0 left-0 w-px opacity-0" style={{ height: 'env(safe-area-inset-bottom)' }} />
       <div
         aria-hidden="true"
-        className="pointer-events-none fixed inset-x-0 top-0 z-50 break-words bg-yellow-300 p-1 font-mono text-[10px] leading-tight text-black"
+        className="pointer-events-none fixed inset-x-0 top-0 z-50 whitespace-pre break-words bg-yellow-300 p-1 font-mono text-[10px] leading-tight text-black"
       >
         {info}
       </div>
@@ -221,6 +229,7 @@ export default function App() {
   const current = artwork[fallback ?? index]
 
   return (<div
+    id="app-root"
     className="relative isolate h-dvh w-full bg-white"
     style={viewportHeight ? { height: `${viewportHeight}px` } : undefined}
   >
@@ -257,7 +266,7 @@ export default function App() {
         className={`pointer-events-none absolute inset-0 block size-full ${rendering ? '' : 'invisible'}`}
       />
     </main>
-    <footer aria-label="Artwork controls" className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex flex-wrap items-center justify-center gap-x-1 pr-[max(12px,env(safe-area-inset-right))] pl-[max(12px,env(safe-area-inset-left))] pb-[max(12px,env(safe-area-inset-bottom))] font-mono text-[clamp(9px,2.45vw,12px)] leading-[0.98] tracking-[-0.025em] text-white uppercase mix-blend-difference">
+    <footer id="app-footer" aria-label="Artwork controls" className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex flex-wrap items-center justify-center gap-x-1 pr-[max(12px,env(safe-area-inset-right))] pl-[max(12px,env(safe-area-inset-left))] pb-[max(12px,env(safe-area-inset-bottom))] font-mono text-[clamp(9px,2.45vw,12px)] leading-[0.98] tracking-[-0.025em] text-white uppercase mix-blend-difference">
       {artworkSteps.map(({ direction, label, icon }) => (
         <button
           key={direction}
