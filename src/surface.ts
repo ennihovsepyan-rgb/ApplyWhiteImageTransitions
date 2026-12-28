@@ -16,8 +16,8 @@ void main() {
   vec2 d = (p - uPointer) * uFrame;
   float field = exp(-dot(d, d) * 3.1);
   float interior = (1.0 - p.x * p.x) * (1.0 - p.y * p.y);
-  float lateral = smoothstep(0.28, 0.96, abs(p.x));
-  float flex = mix(0.22, 1.0, lateral);
+  // Keep the center flat; only the outer bands deform.
+  float flex = smoothstep(0.64, 0.96, abs(p.x));
   float travel = 4.0 * uProgress * (1.0 - uProgress);
   float z = field * interior * (0.15 * uPresence + 0.26 * uPull);
   z += travel * interior * (0.07 + 0.09 * sin(p.x * 2.1 + p.y * 0.8));
@@ -95,8 +95,12 @@ void main() {
   float travel = 4.0 * progress * (1.0 - progress);
   vec2 uv = vUv;
   vec2 p = uv - 0.5;
-  float lateral = smoothstep(0.28, 0.96, abs(p.x) * 2.0);
-  float flex = mix(0.22, 1.0, lateral);
+  float lateral = smoothstep(0.64, 0.96, abs(p.x) * 2.0);
+  float flex = lateral;
+  // Pass one unwarped texture through the middle. Never superimpose the lettering.
+  vec3 cleanFront = printSample(uFront, uFrontFit, uv);
+  vec3 cleanBack = printSample(uBack, uBackFit, uv);
+  vec3 centerPrint = mix(cleanFront, cleanBack, step(0.5, progress));
   vec2 pointer = vec2(uPointer.x, -uPointer.y) * 0.5 + 0.5;
   vec2 delta = uv - pointer;
   float lens = exp(-dot(delta, delta) * 12.0);
@@ -115,7 +119,7 @@ void main() {
   q.x += interior * uTension * (0.046 + 0.024 * sin(uv.y * 5.2)) * flex;
 
   // Two proportionally mapped prints move through a shared white field.
-  float sweep = mix(0.19, 0.57, lateral);
+  float sweep = 0.42 * lateral;
   float bow = sin(p.y * 3.3 + ink * 1.7) * travel * 0.065 * flex;
   vec2 outgoing = q + vec2(sweep * progress + bow, 0.035 * travel * p.y * flex);
   vec2 incoming = q - vec2(sweep * (1.0 - progress) - bow, 0.035 * travel * p.y * flex);
@@ -128,7 +132,8 @@ void main() {
 
   if (progress <= 0.0) {
     float coverage = paperEdge(q, uFrontFit, margin, motion);
-    color = vec4(mix(vec3(1.0), paperLight(printSample(uFront, uFrontFit, q), pointerLight), coverage), 1.0);
+    vec3 edgePrint = mix(vec3(1.0), paperLight(printSample(uFront, uFrontFit, q), pointerLight), coverage);
+    color = vec4(mix(centerPrint, edgePrint, lateral), 1.0);
   } else {
     float frontWeight = paperEdge(outgoing, uFrontFit, margin, motion)
                        * (1.0 - smoothstep(0.32, 1.0, progress));
@@ -139,7 +144,8 @@ void main() {
     vec3 front = printSample(uFront, uFrontFit, outgoing);
     vec3 back = printSample(uBack, uBackFit, incoming);
     vec3 image = (frontWeight * front + backWeight * back) / max(0.0001, frontWeight + backWeight);
-    color = vec4(mix(vec3(1.0), paperLight(image, whiteLift), coverage), 1.0);
+    vec3 edgePrint = mix(vec3(1.0), paperLight(image, whiteLift), coverage);
+    color = vec4(mix(centerPrint, edgePrint, lateral), 1.0);
   }
 }`
 
