@@ -136,7 +136,7 @@ function DebugOverlay({ surfaceRef }: { surfaceRef: React.RefObject<ReturnType<t
       <div
         ref={bar}
         aria-hidden="true"
-        className="pointer-events-none fixed inset-x-0 top-0 z-50 overflow-hidden whitespace-nowrap bg-yellow-300 px-1 font-mono text-[9px] leading-[14px] text-black"
+        className="pointer-events-none fixed inset-x-0 top-0 z-50 overflow-hidden whitespace-nowrap bg-yellow-300 px-1 lg:px-4 font-mono text-[9px] leading-[14px] text-black"
       >
         {line}
       </div>
@@ -204,7 +204,7 @@ function EventOverlay() {
         className="pointer-events-none absolute z-10 backdrop-blur-md [mask-composite:intersect] [mask-image:linear-gradient(to_right,transparent,black_24px,black_calc(100%_-_24px),transparent),linear-gradient(to_bottom,transparent,black_16px,black_calc(100%_-_16px),transparent)]"
       />
     )}
-    <header className="pointer-events-none absolute inset-x-0 top-0 z-20 grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-[0.65em] pr-[max(4px,env(safe-area-inset-right))] pl-[max(4px,env(safe-area-inset-left))] pt-[max(clamp(14px,5vw,32px),env(safe-area-inset-top))] lg:p-4 font-mono text-[clamp(9px,2.45vw,12px)] leading-[0.98] font-normal tracking-[-0.025em] text-white uppercase mix-blend-difference">
+    <header className="pointer-events-none absolute inset-x-0 top-0 z-20 grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-[0.65em] pr-[max(4px,env(safe-area-inset-right))] pl-[max(4px,env(safe-area-inset-left))] pt-[max(clamp(14px,5vw,32px),env(safe-area-inset-top))] lg:pt-[32px] lg:pr-4 lg:pl-4 lg:pb-0 font-mono text-[clamp(9px,2.45vw,12px)] leading-[0.98] font-normal tracking-[-0.025em] text-white uppercase mix-blend-difference">
       {storyOpen ? (
         <section ref={story} id="ticket-story" aria-label="Ticket design story" className="col-span-2 col-start-1 row-start-1 min-w-0">
           <p className="before:float-right before:h-[1lh] before:w-13 before:content-['']">My phone was stolen. I spent half the year in Spanish banks. One of them handed me a ticket numbered EN30.</p>
@@ -358,7 +358,7 @@ export default function App() {
       />
       <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-black/10" />
     </main>
-    <footer id="app-footer" aria-label="Artwork controls" className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex flex-wrap items-end justify-between gap-x-1 pr-[max(0px,env(safe-area-inset-right))] pl-[max(0px,env(safe-area-inset-left))] pb-[max(4px,env(safe-area-inset-bottom))] lg:p-4 font-mono text-[clamp(9px,2.45vw,12px)] leading-[0.98] tracking-[-0.025em] text-white uppercase mix-blend-difference">
+    <footer id="app-footer" aria-label="Artwork controls" className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex flex-wrap items-end justify-between gap-x-1 pr-[max(0px,env(safe-area-inset-right))] pl-[max(0px,env(safe-area-inset-left))] pb-[max(4px,env(safe-area-inset-bottom))] lg:pb-[17px] lg:pr-[12px] lg:pl-[12px] lg:pt-0 font-mono text-[clamp(9px,2.45vw,12px)] leading-[0.98] tracking-[-0.025em] text-white uppercase mix-blend-difference">
       {artworkSteps.filter(({ direction }) => direction < 0).map(({ direction, label, icon }) => (
         <button
           key={direction}
