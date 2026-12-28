@@ -15,21 +15,36 @@ const logoParts = [
   { file: '3d6deb59fd1aab22.svg', node: '591:678', slot: 'right-0 w-[26.06%]' },
 ]
 
-function DebugOverlay() {
+function DebugOverlay({ surfaceRef }: { surfaceRef: React.RefObject<ReturnType<typeof mountSurface> | null> }) {
   const [pointer, setPointer] = useState<{ x: number; y: number } | null>(null)
+  const [line, setLine] = useState('')
   const [barHeight, setBarHeight] = useState(0)
   const bar = useRef<HTMLDivElement>(null)
+  const last = useRef<{ x: number; y: number; t: number } | null>(null)
+  const velocity = useRef({ vx: 0, vy: 0 })
 
   // A visible crosshair that follows the actual finger/mouse position, with live
   // coordinates, so it's possible to see exactly where a touch lands relative to
   // the measured boundary instead of only reading numbers after the fact. Pointer
   // events alone can get redirected once the ticket stage captures the pointer
   // mid-drag, so also track raw touch events directly as a reliable fallback.
+  // Real velocity (VX/VY) is derived from the actual elapsed time and distance
+  // between consecutive samples, never fabricated.
   useEffect(() => {
-    const fromPointer = (event: PointerEvent) => setPointer({ x: event.clientX, y: event.clientY })
+    const sample = (x: number, y: number) => {
+      const t = performance.now()
+      const prev = last.current
+      if (prev) {
+        const dt = Math.max(1, t - prev.t) / 1000
+        velocity.current = { vx: (x - prev.x) / dt, vy: (y - prev.y) / dt }
+      }
+      last.current = { x, y, t }
+      setPointer({ x, y })
+    }
+    const fromPointer = (event: PointerEvent) => sample(event.clientX, event.clientY)
     const fromTouch = (event: TouchEvent) => {
       const touch = event.touches[0] ?? event.changedTouches[0]
-      if (touch) setPointer({ x: touch.clientX, y: touch.clientY })
+      if (touch) sample(touch.clientX, touch.clientY)
     }
     window.addEventListener('pointermove', fromPointer, { passive: true, capture: true })
     window.addEventListener('pointerdown', fromPointer, { passive: true, capture: true })
@@ -46,7 +61,24 @@ function DebugOverlay() {
   useEffect(() => {
     setBarHeight(bar.current?.getBoundingClientRect().height ?? 0)
   }, [])
-  const coords = pointer ? `x:${Math.round(pointer.x)} y:${Math.round(pointer.y)}` : 'x:- y:-'
+
+  // Pull the shader's own live interaction state (the same values driving the
+  // on-screen warp/tilt right now) for Z/rotation, so none of it is invented.
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      const t = surfaceRef.current?.getTelemetry()
+      const p = last.current
+      const { vx, vy } = velocity.current
+      setLine(
+        `X:${p ? Math.round(p.x) : '-'} Y:${p ? Math.round(p.y) : '-'} ` +
+        `Z:${t ? Math.round(t.hover * 100) : 0} ` +
+        `RX:${t ? Math.round(t.y * 90) : 0} RY:${t ? Math.round(t.x * 90) : 0} RZ:${t ? Math.round(t.bend * 90) : 0} ` +
+        `VX:${Math.round(vx / 20)} VY:${Math.round(vy / 20)}`
+      )
+    }, 80)
+    return () => clearInterval(id)
+  }, [surfaceRef])
+
   return (
     <>
       <div
@@ -54,7 +86,7 @@ function DebugOverlay() {
         aria-hidden="true"
         className="pointer-events-none fixed inset-x-0 top-0 z-50 overflow-hidden whitespace-nowrap bg-yellow-300 px-1 font-mono text-[9px] leading-[14px] text-black"
       >
-        {coords}
+        {line}
       </div>
       {pointer && (
         <>
@@ -239,7 +271,7 @@ export default function App() {
     className="relative isolate h-dvh w-full bg-white"
     style={viewportHeight ? { height: `${viewportHeight}px` } : undefined}
   >
-    <DebugOverlay />
+    <DebugOverlay surfaceRef={surface} />
     <EventOverlay />
     <main
       id="ticket-artwork"

@@ -646,5 +646,9 @@ export function mountSurface(
     images.forEach((image) => { image.onload = null; image.onerror = null })
     renderer?.dispose()
   }
-  return { step, togglePlayback, dispose }
+  function getTelemetry() {
+    return { x, y, hover, bend, pull, velocity, position }
+  }
+
+  return { step, togglePlayback, dispose, getTelemetry }
 }
