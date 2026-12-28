@@ -16,20 +16,23 @@ void main() {
   vec2 d = (p - uPointer) * uFrame;
   float field = exp(-dot(d, d) * 3.1);
   float interior = (1.0 - p.x * p.x) * (1.0 - p.y * p.y);
+  float lateral = smoothstep(0.28, 0.96, abs(p.x));
+  float flex = mix(0.22, 1.0, lateral);
   float travel = 4.0 * uProgress * (1.0 - uProgress);
   float z = field * interior * (0.15 * uPresence + 0.26 * uPull);
   z += travel * interior * (0.07 + 0.09 * sin(p.x * 2.1 + p.y * 0.8));
   z += uTension * sin(p.x * 1.8 + p.y * 0.9) * interior * 0.19;
-  p += (d * uPresence * -0.12 + vec2(uTension * 0.13, 0.0)) * field * interior;
+  z *= flex;
+  p += (d * uPresence * -0.12 + vec2(uTension * 0.13, 0.0)) * field * interior * flex;
 
   // Rotate the entire print about its center; clip-space w supplies perspective.
-  float xTilt = uPointer.y * (0.075 * uPresence + 0.06 * uPull);
-  float yTilt = uPointer.x * 0.06 * uPresence + uTension * 0.12;
+  float xTilt = uPointer.y * (0.075 * uPresence + 0.06 * uPull) * flex;
+  float yTilt = (uPointer.x * 0.06 * uPresence + uTension * 0.12) * flex;
   vec3 q = vec3(p * uFrame, z);
   q.xz = mat2(cos(yTilt), -sin(yTilt), sin(yTilt), cos(yTilt)) * q.xz;
   q.yz = mat2(cos(xTilt), sin(xTilt), -sin(xTilt), cos(xTilt)) * q.yz;
   float w = 1.0 - q.z * 0.42;
-  float inset = 1.0 - 0.022 * uPresence - 0.042 * abs(uTension) - 0.023 * uPull - 0.016 * travel;
+  float inset = 1.0 - flex * (0.022 * uPresence + 0.042 * abs(uTension) + 0.023 * uPull + 0.016 * travel);
   gl_Position = vec4(q.xy / uFrame * uFit * inset, 0.0, w);
 }`
 
@@ -90,6 +93,8 @@ void main() {
   float travel = 4.0 * progress * (1.0 - progress);
   vec2 uv = vUv;
   vec2 p = uv - 0.5;
+  float lateral = smoothstep(0.28, 0.96, abs(p.x) * 2.0);
+  float flex = mix(0.22, 1.0, lateral);
   vec2 pointer = vec2(uPointer.x, -uPointer.y) * 0.5 + 0.5;
   vec2 delta = uv - pointer;
   float lens = exp(-dot(delta, delta) * 12.0);
@@ -101,17 +106,17 @@ void main() {
   // The moving sheet stretches horizontally and pinches vertically toward its sides.
   float edge = smoothstep(0.0, 0.52, abs(p.x));
   vec2 pinned = 1.0 - 4.0 * p * p;
-  vec2 q = uv + vec2(p.x * edge * 0.36, -p.y * edge * 0.64) * strength * pinned;
+  vec2 q = uv + vec2(p.x * edge * 0.36, -p.y * edge * 0.64) * strength * pinned * flex;
   float ink = mix(frontInk, backInk, progress);
-  q += interior * lens * uPresence * vec2(-delta.x * 0.16, -delta.y * (0.12 + ink * 0.35));
-  q.y += interior * (ink - 0.25) * (travel * 0.14 + abs(uTension) * 0.055);
-  q.x += interior * uTension * (0.046 + 0.024 * sin(uv.y * 5.2));
+  q += interior * lens * uPresence * vec2(-delta.x * 0.16, -delta.y * (0.12 + ink * 0.35)) * flex;
+  q.y += interior * (ink - 0.25) * (travel * 0.14 + abs(uTension) * 0.055) * flex;
+  q.x += interior * uTension * (0.046 + 0.024 * sin(uv.y * 5.2)) * flex;
 
   // Two proportionally mapped prints move through a shared white field.
-  float sweep = 0.67;
-  float bow = sin(p.y * 3.3 + ink * 1.7) * travel * 0.065;
-  vec2 outgoing = q + vec2(sweep * progress + bow, 0.035 * travel * p.y);
-  vec2 incoming = q - vec2(sweep * (1.0 - progress) - bow, 0.035 * travel * p.y);
+  float sweep = mix(0.19, 0.57, lateral);
+  float bow = sin(p.y * 3.3 + ink * 1.7) * travel * 0.065 * flex;
+  vec2 outgoing = q + vec2(sweep * progress + bow, 0.035 * travel * p.y * flex);
+  vec2 incoming = q - vec2(sweep * (1.0 - progress) - bow, 0.035 * travel * p.y * flex);
   float motion = clamp(travel * 0.94 + uPresence * 0.23 + uPull * 0.17 + abs(uTension) * 0.24, 0.0, 1.0);
   float margin = 0.025 + travel * 0.17 + abs(uTension) * 0.034;
   float pointerLight = lens * (0.08 * uPresence + 0.08 * uPull);
