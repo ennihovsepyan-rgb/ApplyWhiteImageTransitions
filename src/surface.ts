@@ -17,7 +17,7 @@ void main() {
   float field = exp(-dot(d, d) * 3.1);
   float interior = (1.0 - p.x * p.x) * (1.0 - p.y * p.y);
   // Keep the center flat; only the outer bands deform.
-  float flex = smoothstep(0.64, 0.96, abs(p.x));
+  float flex = smoothstep(0.58, 0.94, abs(p.x));
   float travel = 4.0 * uProgress * (1.0 - uProgress);
   float z = field * interior * (0.15 * uPresence + 0.26 * uPull);
   z += travel * interior * (0.07 + 0.09 * sin(p.x * 2.1 + p.y * 0.8));
@@ -95,11 +95,19 @@ void main() {
   float travel = 4.0 * progress * (1.0 - progress);
   vec2 uv = vUv;
   vec2 p = uv - 0.5;
-  float lateral = smoothstep(0.64, 0.96, abs(p.x) * 2.0);
+  float lateral = smoothstep(0.58, 0.94, abs(p.x) * 2.0);
   float flex = lateral;
-  // Pass one unwarped texture through the middle. Never superimpose the lettering.
-  vec3 cleanFront = printSample(uFront, uFrontFit, uv);
-  vec3 cleanBack = printSample(uBack, uBackFit, uv);
+  float holdEdge = smoothstep(0.78, 1.0, abs(p.x) * 2.0);
+  // A shared pan and uniform scale give the print motion without warping its lettering.
+  // Taper only at the frame perimeter so the viewport never opens a side gutter.
+  float pushIn = 0.11 * travel + 0.025 * uPull;
+  vec2 glide = vec2(0.048 * travel + 0.047 * uTension + 0.026 * uPointer.x * uPresence,
+                    -0.032 * travel - 0.019 * uPointer.y * uPresence);
+  vec2 gate = vec2(1.0 - holdEdge, 1.0 - smoothstep(0.76, 1.0, abs(p.y) * 2.0));
+  vec2 movingUv = uv + (glide - p * pushIn) * gate;
+  // The two prints share that motion, but only one is visible at a time in the center.
+  vec3 cleanFront = printSample(uFront, uFrontFit, movingUv);
+  vec3 cleanBack = printSample(uBack, uBackFit, movingUv);
   vec3 centerPrint = mix(cleanFront, cleanBack, step(0.5, progress));
   vec2 pointer = vec2(uPointer.x, -uPointer.y) * 0.5 + 0.5;
   vec2 delta = uv - pointer;
@@ -112,7 +120,7 @@ void main() {
   // The moving sheet stretches horizontally and pinches vertically toward its sides.
   float edge = smoothstep(0.0, 0.52, abs(p.x));
   vec2 pinned = 1.0 - 4.0 * p * p;
-  vec2 q = uv + vec2(p.x * edge * 0.36, -p.y * edge * 0.64) * strength * pinned * flex;
+  vec2 q = movingUv + vec2(p.x * edge * 0.36, -p.y * edge * 0.64) * strength * pinned * flex;
   float ink = mix(frontInk, backInk, progress);
   q += interior * lens * uPresence * vec2(-delta.x * 0.16, -delta.y * (0.12 + ink * 0.35)) * flex;
   q.y += interior * (ink - 0.25) * (travel * 0.14 + abs(uTension) * 0.055) * flex;
@@ -123,7 +131,6 @@ void main() {
   float bow = sin(p.y * 3.3 + ink * 1.7) * travel * 0.065 * flex;
   vec2 outgoing = q + vec2(sweep * progress + bow, 0.035 * travel * p.y * flex);
   vec2 incoming = q - vec2(sweep * (1.0 - progress) - bow, 0.035 * travel * p.y * flex);
-  float holdEdge = smoothstep(0.78, 1.0, abs(p.x) * 2.0);
   outgoing.x = keepInPrint(uv.x, (outgoing.x - uv.x) * (1.0 - holdEdge));
   incoming.x = keepInPrint(uv.x, (incoming.x - uv.x) * (1.0 - holdEdge));
   float motion = clamp(travel * 0.94 + uPresence * 0.23 + uPull * 0.17 + abs(uTension) * 0.24, 0.0, 1.0);
@@ -150,7 +157,7 @@ void main() {
 }`
 
 const frameRatio = 900 / 1027
-const driftDuration = 5.6
+const driftDuration = 4.6
 const resumeDelay = 4500
 const clamp = (x: number, min: number, max: number) => Math.min(max, Math.max(min, x))
 const wrap = (x: number, count: number) => ((x % count) + count) % count
