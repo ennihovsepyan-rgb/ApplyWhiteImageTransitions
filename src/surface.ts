@@ -103,6 +103,13 @@ vec3 printSample(sampler2D sheet, vec2 fit, vec2 point, float motion, float effe
   return mix(ink, vec3(1.0), mist);
 }
 
+// A soft two-octave scan grain, applied in print space so it reads as part of the paper.
+vec3 applyGrain(vec3 base, vec2 uv) {
+  float coarse = cloud(uv * 90.0) - 0.5;
+  float fine = cloud(uv * 420.0) - 0.5;
+  return clamp(base + coarse * 0.018 + fine * 0.026, 0.0, 1.0);
+}
+
 vec3 paperLight(vec3 ink, float exposure) {
   float luminance = dot(ink, vec3(0.2126, 0.7152, 0.0722));
   float highlight = mix(0.56, 1.0, smoothstep(0.08, 0.85, luminance));
@@ -115,9 +122,11 @@ float paperEdge(vec2 point, vec2 fit, float width, float motion, float lean) {
   float distanceToEdge = extendX ? min(uv.y, 1.0 - uv.y) : min(uv.x, 1.0 - uv.x);
   if (distanceToEdge < 0.0) return 0.0;
   float radial = extendX
-    ? length(vec2((uv.y - 0.5) * 1.05, (point.x - 0.5 - lean) * 0.89))
-    : length(vec2((uv.x - 0.5 - lean) * 1.05, (point.y - 0.5) * 0.89));
-  float vignette = 1.0 - smoothstep(0.26, 0.65, radial);
+    ? length(vec2((uv.y - 0.5) * 0.82, (point.x - 0.5 - lean) * 0.72))
+    : length(vec2((uv.x - 0.5 - lean) * 0.82, (point.y - 0.5) * 0.72));
+  // A wider, gentler falloff than a tight ellipse avoids a hard-edged band where
+  // the vignette crosses high-contrast print content (e.g. dark hair near the frame edge).
+  float vignette = 1.0 - smoothstep(0.32, 0.9, radial);
   return mix(1.0, smoothstep(0.0, width, distanceToEdge) * vignette, motion);
 }
 
@@ -145,7 +154,7 @@ void main() {
   float warp = mix(0.06, 1.0, outer);
   float light = mix(0.14, 1.0, outer);
   if (progress == 0.0 && uPresence == 0.0 && uTension == 0.0 && uPull == 0.0) {
-    color = vec4(printSample(uFront, uFrontFit, uv, 0.0, light), 1.0);
+    color = vec4(applyGrain(printSample(uFront, uFrontFit, uv, 0.0, light), uv), 1.0);
     return;
   }
   float travel = 4.0 * progress * (1.0 - progress);
@@ -178,7 +187,7 @@ void main() {
   if (progress <= 0.0) {
     float coverage = mix(1.0, paperEdge(q, uFrontFit, margin, motion, 0.0), light);
     vec3 paper = printSample(uFront, uFrontFit, q, motion, light);
-    color = vec4(mix(vec3(1.0), paperLight(paper, pointerLight * light), coverage), 1.0);
+    color = vec4(applyGrain(mix(vec3(1.0), paperLight(paper, pointerLight * light), coverage), uv), 1.0);
     return;
   }
   float frontWeight = paperEdge(outgoing, uFrontFit, margin, motion, -0.10 * travel)
@@ -194,7 +203,7 @@ void main() {
   blend = mix(step(0.5, blend), blend, outer);
   vec3 image = mix(front, back, blend);
   float protectedCoverage = mix(min(1.0, (frontWeight + backWeight) * 8.0), coverage, light);
-  color = vec4(mix(vec3(1.0), paperLight(image, whiteLift), protectedCoverage), 1.0);
+  color = vec4(applyGrain(mix(vec3(1.0), paperLight(image, whiteLift), protectedCoverage), uv), 1.0);
 }`
 
 const driftDuration = 3.6
