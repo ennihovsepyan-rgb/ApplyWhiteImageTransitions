@@ -33,7 +33,10 @@ void main() {
   q.yz = mat2(cos(xTilt), sin(xTilt), -sin(xTilt), cos(xTilt)) * q.yz;
   float w = 1.0 - q.z * 0.42;
   float inset = 1.0 - flex * (0.022 * uPresence + 0.042 * abs(uTension) + 0.023 * uPull + 0.016 * travel);
-  gl_Position = vec4(q.xy / uFrame * uFit * inset, 0.0, w);
+  vec2 projected = q.xy / uFrame * uFit * inset;
+  // Keep the outer columns on the viewport edges while the interior flexes.
+  projected.x = mix(projected.x, aPoint.x * w, smoothstep(0.72, 1.0, abs(aPoint.x)));
+  gl_Position = vec4(projected, 0.0, w);
 }`
 
 const fragment = `#version 300 es
@@ -50,14 +53,11 @@ uniform float uTension;
 uniform float uPull;
 uniform float uProgress;
 
-vec3 printSample(sampler2D sheet, vec2 fit, vec2 point, float motion) {
+vec3 printSample(sampler2D sheet, vec2 fit, vec2 point) {
   vec2 uv = (point - 0.5) / fit + 0.5;
-  // Defocus the lateral margins without affecting the center or the original texture.
-  float side = min(uv.x, 1.0 - uv.x);
-  float mist = 1.0 - smoothstep(0.0, mix(0.09, 0.21, motion), side);
-  vec4 ink = texture(sheet, uv, mist * mix(2.0, 4.3, motion));
+  vec4 ink = texture(sheet, uv);
   if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) return vec3(1.0);
-  return mix(vec3(1.0), ink.rgb, ink.a * (1.0 - mist));
+  return mix(vec3(1.0), ink.rgb, ink.a);
 }
 
 vec3 paperLight(vec3 ink, float exposure) {
@@ -68,14 +68,11 @@ vec3 paperLight(vec3 ink, float exposure) {
   return screened;
 }
 
-float paperEdge(vec2 point, vec2 fit, float width, float motion, float lean) {
-  vec2 uv = (point - 0.5) / fit + 0.5;
-  vec2 inside = min(uv, 1.0 - uv);
-  if (min(inside.x, inside.y) < 0.0) return 0.0;
-  float distanceToEdge = min(inside.x, inside.y * 1.24);
-  float radial = length((uv - vec2(0.5 + lean, 0.5)) * vec2(1.05, 0.89));
-  float vignette = 1.0 - smoothstep(0.26, 0.65, radial);
-  return mix(1.0, smoothstep(0.0, width, distanceToEdge) * vignette, motion);
+float paperEdge(vec2 point, vec2 fit, float width, float motion) {
+  float y = (point.y - 0.5) / fit.y + 0.5;
+  float distanceToEdge = min(y, 1.0 - y);
+  if (distanceToEdge < 0.0) return 0.0;
+  return mix(1.0, smoothstep(0.0, width, distanceToEdge), motion);
 }
 
 float density(sampler2D sheet, vec2 uv, vec2 fit) {
@@ -84,10 +81,15 @@ float density(sampler2D sheet, vec2 uv, vec2 fit) {
   return 1.0 - dot(textureLod(sheet, source, 6.0).rgb, vec3(0.2126, 0.7152, 0.0722));
 }
 
+float keepInPrint(float origin, float amount) {
+  float room = amount > 0.0 ? 1.0 - origin : origin;
+  return origin + sign(amount) * room * (1.0 - exp(-abs(amount) / max(room, 0.001)));
+}
+
 void main() {
   float progress = uProgress;
   if (progress == 0.0 && uPresence == 0.0 && uTension == 0.0 && uPull == 0.0) {
-    color = vec4(printSample(uFront, uFrontFit, vUv, 0.0), 1.0);
+    color = vec4(printSample(uFront, uFrontFit, vUv), 1.0);
     return;
   }
   float travel = 4.0 * progress * (1.0 - progress);
@@ -117,22 +119,25 @@ void main() {
   float bow = sin(p.y * 3.3 + ink * 1.7) * travel * 0.065 * flex;
   vec2 outgoing = q + vec2(sweep * progress + bow, 0.035 * travel * p.y * flex);
   vec2 incoming = q - vec2(sweep * (1.0 - progress) - bow, 0.035 * travel * p.y * flex);
+  float holdEdge = smoothstep(0.78, 1.0, abs(p.x) * 2.0);
+  outgoing.x = keepInPrint(uv.x, (outgoing.x - uv.x) * (1.0 - holdEdge));
+  incoming.x = keepInPrint(uv.x, (incoming.x - uv.x) * (1.0 - holdEdge));
   float motion = clamp(travel * 0.94 + uPresence * 0.23 + uPull * 0.17 + abs(uTension) * 0.24, 0.0, 1.0);
   float margin = 0.025 + travel * 0.17 + abs(uTension) * 0.034;
   float pointerLight = lens * (0.08 * uPresence + 0.08 * uPull);
 
   if (progress <= 0.0) {
-    float coverage = paperEdge(q, uFrontFit, margin, motion, 0.0);
-    color = vec4(mix(vec3(1.0), paperLight(printSample(uFront, uFrontFit, q, motion), pointerLight), coverage), 1.0);
+    float coverage = paperEdge(q, uFrontFit, margin, motion);
+    color = vec4(mix(vec3(1.0), paperLight(printSample(uFront, uFrontFit, q), pointerLight), coverage), 1.0);
   } else {
-    float frontWeight = paperEdge(outgoing, uFrontFit, margin, motion, -0.10 * travel)
+    float frontWeight = paperEdge(outgoing, uFrontFit, margin, motion)
                        * (1.0 - smoothstep(0.32, 1.0, progress));
-    float backWeight = paperEdge(incoming, uBackFit, margin, motion, 0.10 * travel)
+    float backWeight = paperEdge(incoming, uBackFit, margin, motion)
                       * smoothstep(0.0, 0.68, progress);
     float coverage = 1.0 - (1.0 - frontWeight) * (1.0 - backWeight);
     float whiteLift = pointerLight + travel * (0.16 + 0.32 * (1.0 - coverage));
-    vec3 front = printSample(uFront, uFrontFit, outgoing, motion);
-    vec3 back = printSample(uBack, uBackFit, incoming, motion);
+    vec3 front = printSample(uFront, uFrontFit, outgoing);
+    vec3 back = printSample(uBack, uBackFit, incoming);
     vec3 image = (frontWeight * front + backWeight * back) / max(0.0001, frontWeight + backWeight);
     color = vec4(mix(vec3(1.0), paperLight(image, whiteLift), coverage), 1.0);
   }
@@ -252,7 +257,7 @@ function createRenderer(canvas: HTMLCanvasElement) {
       }
       gl.viewport(0, 0, w, h)
       gl.clear(gl.COLOR_BUFFER_BIT)
-      gl.uniform2f(uniform.uFit, ...fit(frameRatio, width / height))
+      gl.uniform2f(uniform.uFit, 1, width / (height * frameRatio))
       gl.uniform2f(uniform.uPointer, x, y)
       gl.uniform1f(uniform.uPresence, hover)
       gl.uniform1f(uniform.uTension, bend)
@@ -405,7 +410,7 @@ export function mountSurface(
   }
   function track(event: PointerEvent) {
     const box = stage.getBoundingClientRect()
-    const sheetWidth = Math.max(1, Math.min(width, height * frameRatio))
+    const sheetWidth = Math.max(1, width)
     const sheetHeight = sheetWidth / frameRatio
     const px = (event.clientX - box.left - width / 2) * 2 / sheetWidth
     const py = (height / 2 - (event.clientY - box.top)) * 2 / sheetHeight

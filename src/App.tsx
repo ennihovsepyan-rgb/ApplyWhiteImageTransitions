@@ -98,7 +98,7 @@ export default function App() {
           draggable={false}
           fetchPriority={index === 0 ? 'high' : 'auto'}
           onError={() => setFailed((previous) => new Set(previous).add(fallback))}
-          className="pointer-events-none absolute inset-0 size-full object-contain"
+          className="pointer-events-none absolute inset-x-0 top-1/2 h-auto w-full -translate-y-1/2"
         />
       )}
       <canvas
