@@ -17,29 +17,21 @@ const logoParts = [
 
 function DebugOverlay() {
   const [info, setInfo] = useState('')
-  const probe = useRef<HTMLDivElement>(null)
   const safeBottomProbe = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const rect = (el: Element | null) => {
       if (!el) return 'n/a'
       const r = el.getBoundingClientRect()
-      return `t${Math.round(r.top)} b${Math.round(r.bottom)} h${Math.round(r.height)}`
+      return `b${Math.round(r.bottom)}h${Math.round(r.height)}`
     }
     const update = () => {
-      const vv = window.visualViewport
-      const probeHeight = probe.current?.getBoundingClientRect().height
       const safeBottom = safeBottomProbe.current?.getBoundingClientRect().height
       const root = document.getElementById('app-root')
-      const main = document.getElementById('ticket-artwork')
       const footer = document.getElementById('app-footer')
-      const canvas = main?.querySelector('canvas') ?? null
-      setInfo([
-        `innerH: ${window.innerHeight} vv.h: ${vv ? Math.round(vv.height) : 'n/a'} dvhProbe: ${probeHeight ? Math.round(probeHeight) : 'n/a'} safeBottom: ${safeBottom ? Math.round(safeBottom) : 'n/a'}`,
-        `root: ${rect(root)}`,
-        `main: ${rect(main)}`,
-        `canvas: ${rect(canvas)}`,
-        `footer: ${rect(footer)}`,
-      ].join('\n'))
+      setInfo(
+        `h:${window.innerHeight} safeB:${safeBottom ?? 'n/a'} ` +
+        `html:${rect(document.documentElement)} body:${rect(document.body)} root:${rect(root)} footer:${rect(footer)}`
+      )
     }
     update()
     const id = window.setInterval(update, 500)
@@ -55,11 +47,10 @@ function DebugOverlay() {
   }, [])
   return (
     <>
-      <div ref={probe} aria-hidden="true" className="pointer-events-none fixed top-0 left-0 h-dvh w-px opacity-0" />
       <div ref={safeBottomProbe} aria-hidden="true" className="pointer-events-none fixed bottom-0 left-0 w-px opacity-0" style={{ height: 'env(safe-area-inset-bottom)' }} />
       <div
         aria-hidden="true"
-        className="pointer-events-none fixed inset-x-0 top-0 z-50 whitespace-pre break-words bg-yellow-300 p-1 font-mono text-[10px] leading-tight text-black"
+        className="pointer-events-none fixed inset-x-0 top-0 z-50 overflow-hidden text-nowrap bg-yellow-300 px-1 font-mono text-[9px] leading-[14px] text-black"
       >
         {info}
       </div>
