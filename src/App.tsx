@@ -98,7 +98,7 @@ export default function App() {
           draggable={false}
           fetchPriority={index === 0 ? 'high' : 'auto'}
           onError={() => setFailed((previous) => new Set(previous).add(fallback))}
-          className="pointer-events-none absolute inset-x-0 top-1/2 h-auto w-full -translate-y-1/2"
+          className="pointer-events-none absolute inset-x-0 top-0 h-auto w-full [mask-image:linear-gradient(to_bottom,black_72%,transparent_100%)] [-webkit-mask-image:linear-gradient(to_bottom,black_72%,transparent_100%)]"
         />
       )}
       <canvas

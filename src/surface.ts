@@ -5,7 +5,10 @@ uniform float uHeightScale;
 
 void main() {
   vUv = vec2(aPoint.x, -aPoint.y) * 0.5 + 0.5;
-  gl_Position = vec4(aPoint.x, aPoint.y * uHeightScale, 0.0, 1.0);
+  // Pin the artwork to the top of the frame instead of centering it, so any
+  // letterboxed space on tall screens collects below the print, not above.
+  float topOffset = max(0.0, 1.0 - uHeightScale);
+  gl_Position = vec4(aPoint.x, aPoint.y * uHeightScale + topOffset, 0.0, 1.0);
 }`
 
 const fragment = `#version 300 es
@@ -62,7 +65,10 @@ void main() {
   float warp = mix(0.06, 1.0, outer);
   float light = mix(0.14, 1.0, outer);
   if (progress == 0.0 && uPresence == 0.0 && uTension == 0.0 && uPull == 0.0) {
-    color = vec4(printSample(uFront, uFrontFit, uv, 0.0, light), 1.0);
+    vec3 paper = printSample(uFront, uFrontFit, uv, 0.0, light);
+    // Soften the lower edge into the surrounding white field instead of a hard cut.
+    float bottomFade = smoothstep(0.72, 1.0, uv.y);
+    color = vec4(mix(paper, vec3(1.0), bottomFade), 1.0);
     return;
   }
   float travel = 4.0 * progress * (1.0 - progress);
