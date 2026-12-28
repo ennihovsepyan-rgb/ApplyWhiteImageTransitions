@@ -63,15 +63,43 @@ vec3 edgeTexture(sampler2D sheet, vec2 uv, float lod) {
   return clamp(mix(sampled, tone, develop * (0.35 + broad * 0.32)) + develop * grain, 0.0, 1.0);
 }
 
+// Grow the same grain and tonal detail horizontally, for viewports wider than the print's own frame.
+vec3 edgeTextureX(sampler2D sheet, vec2 uv, float lod) {
+  float edge = step(0.5, uv.x);
+  float direction = 1.0 - 2.0 * edge;
+  float inward = (uv.x - edge) * direction;
+  vec2 anchor = vec2(edge + direction * 0.016, uv.y);
+  if (inward >= 0.024) return onPaper(textureLod(sheet, uv, lod));
+  if (inward >= 0.0) {
+    return onPaper(textureLod(sheet, mix(anchor, uv, smoothstep(0.0, 0.024, inward)), lod));
+  }
+  float distance = -inward;
+  float develop = 1.0 - exp(-distance * 13.0);
+  vec2 grainUV = vec2(uv.y, distance + edge * 2.37);
+  float broad = cloud(grainUV * 7.0);
+  float fine = cloud(grainUV * 36.0);
+  float drift = (broad - 0.5) * 0.32 + (fine - 0.5) * 0.07;
+  vec2 sampleUV = anchor + develop * vec2(direction * (0.018 + broad * 0.05), drift);
+  vec3 sampled = onPaper(textureLod(sheet, sampleUV, mix(lod, 7.0, develop)));
+  vec3 tone = onPaper(textureLod(sheet, vec2(anchor.x + direction * 0.036, 0.5), 9.0));
+  float variation = 0.018 + 0.12 * (1.0 - dot(tone, vec3(0.299, 0.587, 0.114)));
+  float grain = (cloud(grainUV * 240.0) - 0.5) * 0.022 + (fine - 0.5) * variation;
+  return clamp(mix(sampled, tone, develop * (0.35 + broad * 0.32)) + develop * grain, 0.0, 1.0);
+}
+
 // Apply White Image Transitions 1: defocus the print edges into a shared white field.
+// A viewport wider than the print's own frame extends the same grain sideways instead
+// of cropping it, mirroring the vertical treatment used on taller screens.
 vec3 printSample(sampler2D sheet, vec2 fit, vec2 point, float motion, float effect) {
   vec2 uv = (point - 0.5) / fit + 0.5;
   vec2 pixels = vec2(textureSize(sheet, 0));
   float lod = log2(max(1.0, max(length(dFdx(uv) * pixels), length(dFdy(uv) * pixels))));
-  float side = min(uv.x, 1.0 - uv.x);
-  if (side < 0.0) return vec3(1.0);
-  float mist = effect * (1.0 - smoothstep(0.0, mix(0.09, 0.16, motion), side));
-  vec3 ink = edgeTexture(sheet, uv, lod + mist * mix(2.0, 4.3, motion));
+  bool extendX = fit.x < fit.y;
+  float side = extendX ? min(uv.y, 1.0 - uv.y) : min(uv.x, 1.0 - uv.x);
+  float mist = effect * (1.0 - smoothstep(0.0, mix(0.09, 0.16, motion), max(side, 0.0)));
+  vec3 ink = extendX
+    ? edgeTextureX(sheet, uv, lod + mist * mix(2.0, 4.3, motion))
+    : edgeTexture(sheet, uv, lod + mist * mix(2.0, 4.3, motion));
   return mix(ink, vec3(1.0), mist);
 }
 
@@ -83,17 +111,21 @@ vec3 paperLight(vec3 ink, float exposure) {
 
 float paperEdge(vec2 point, vec2 fit, float width, float motion, float lean) {
   vec2 uv = (point - 0.5) / fit + 0.5;
-  float distanceToEdge = min(uv.x, 1.0 - uv.x);
+  bool extendX = fit.x < fit.y;
+  float distanceToEdge = extendX ? min(uv.y, 1.0 - uv.y) : min(uv.x, 1.0 - uv.x);
   if (distanceToEdge < 0.0) return 0.0;
-  float radial = length(vec2((uv.x - 0.5 - lean) * 1.05, (point.y - 0.5) * 0.89));
+  float radial = extendX
+    ? length(vec2((uv.y - 0.5) * 1.05, (point.x - 0.5 - lean) * 0.89))
+    : length(vec2((uv.x - 0.5 - lean) * 1.05, (point.y - 0.5) * 0.89));
   float vignette = 1.0 - smoothstep(0.26, 0.65, radial);
   return mix(1.0, smoothstep(0.0, width, distanceToEdge) * vignette, motion);
 }
 
 float density(sampler2D sheet, vec2 point, vec2 fit) {
   vec2 source = (point - 0.5) / fit + 0.5;
-  source.x = clamp(source.x, 0.0, 1.0);
-  return 1.0 - dot(edgeTexture(sheet, source, 6.0), vec3(0.2126, 0.7152, 0.0722));
+  bool extendX = fit.x < fit.y;
+  vec3 paper = extendX ? edgeTextureX(sheet, source, 6.0) : edgeTexture(sheet, source, 6.0);
+  return 1.0 - dot(paper, vec3(0.2126, 0.7152, 0.0722));
 }
 
 void main() {
@@ -101,8 +133,14 @@ void main() {
   vec2 uv = vUv;
   vec2 p = uv - 0.5;
   // Keep the full reference effect at the sides, with a wide, gently eased protection zone around the type.
+  // A print narrower than the viewport (desktop) extends sideways instead of vertically;
+  // the guards below only switch on an axis that is actually being extended, so a
+  // viewport matching the print's own aspect behaves exactly as before.
   float ticketHeight = mix(uFrontFit.y, uBackFit.y, progress);
-  float extension = smoothstep(0.38, 0.56, abs(p.y) / ticketHeight);
+  float ticketWidth = mix(uFrontFit.x, uBackFit.x, progress);
+  float verticalExtension = ticketHeight < 0.999 ? smoothstep(0.38, 0.56, abs(p.y) / ticketHeight) : 0.0;
+  float horizontalExtension = ticketWidth < 0.999 ? smoothstep(0.38, 0.56, abs(p.x) / ticketWidth) : 0.0;
+  float extension = max(verticalExtension, horizontalExtension);
   float outer = max(smoothstep(0.25, 0.45, abs(p.x)), extension);
   float warp = mix(0.06, 1.0, outer);
   float light = mix(0.14, 1.0, outer);
@@ -114,7 +152,8 @@ void main() {
   vec2 pointer = vec2(uPointer.x, -uPointer.y) * 0.5 + 0.5;
   vec2 delta = uv - pointer;
   float lens = exp(-dot(delta, delta) * 12.0);
-  float interior = 4.0 * uv.x * (1.0 - uv.x) * mix(4.0 * uv.y * (1.0 - uv.y), 0.65, extension);
+  float interior = mix(4.0 * uv.x * (1.0 - uv.x), 0.65, horizontalExtension)
+                  * mix(4.0 * uv.y * (1.0 - uv.y), 0.65, verticalExtension);
   float ink = mix(density(uFront, uv, uFrontFit), density(uBack, uv, uBackFit), progress);
   float strength = travel * 0.85 + uPresence * 0.31 + uPull * 0.23 + abs(uTension) * 0.14;
 
