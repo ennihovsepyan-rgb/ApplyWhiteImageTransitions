@@ -308,7 +308,10 @@ function createRenderer(canvas: HTMLCanvasElement) {
       return { handle, ratio: width / height }
     },
     draw(a: Texture, b: Texture, progress: number, width: number, height: number, x: number, y: number, hover: number, bend: number, pull: number, time: number) {
-      const dpr = Math.min(window.devicePixelRatio || 1, 2, 4096 / Math.max(width, height), viewport[0] / width, viewport[1] / height)
+      // Most modern phones report a devicePixelRatio of 3; capping at 2 rendered
+      // the canvas at well under native resolution there, blurring fine print
+      // detail (grain, small scratches) that stayed sharp on lower-DPR desktops.
+      const dpr = Math.min(window.devicePixelRatio || 1, 3, 4096 / Math.max(width, height), viewport[0] / width, viewport[1] / height)
       const w = Math.max(1, Math.round(width * dpr))
       const h = Math.max(1, Math.round(height * dpr))
       if (canvas.width !== w || canvas.height !== h) {
