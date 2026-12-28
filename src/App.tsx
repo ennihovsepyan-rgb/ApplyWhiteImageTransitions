@@ -120,8 +120,26 @@ export default function App() {
   const stage = useRef<HTMLElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
   const surface = useRef<ReturnType<typeof mountSurface> | null>(null)
+  const [viewportHeight, setViewportHeight] = useState<number | null>(null)
   const [index, setIndex] = useState(0)
   const [announcement, setAnnouncement] = useState('')
+
+  // With viewport-fit=cover the page can draw under Safari's own chrome, but `100dvh`
+  // still doesn't reliably shrink to exclude the bottom toolbar while it's showing.
+  // Track the real visible height directly and keep it in sync as the toolbar
+  // collapses or reappears, so the page never extends past what toolbar leaves visible.
+  useEffect(() => {
+    const update = () => setViewportHeight(window.visualViewport?.height ?? window.innerHeight)
+    update()
+    window.visualViewport?.addEventListener('resize', update)
+    window.visualViewport?.addEventListener('scroll', update)
+    window.addEventListener('resize', update)
+    return () => {
+      window.visualViewport?.removeEventListener('resize', update)
+      window.visualViewport?.removeEventListener('scroll', update)
+      window.removeEventListener('resize', update)
+    }
+  }, [])
   const [rendering, setRendering] = useState(false)
   const [paused, setPaused] = useState(false)
   const [failed, setFailed] = useState<ReadonlySet<number>>(() => new Set())
@@ -143,7 +161,10 @@ export default function App() {
   const fallback = [index, ...artwork.keys()].find((i) => !failed.has(i))
   const current = artwork[fallback ?? index]
 
-  return (<div className="relative isolate h-dvh w-full bg-white">
+  return (<div
+    className="relative isolate h-dvh w-full bg-white"
+    style={viewportHeight ? { height: `${viewportHeight}px` } : undefined}
+  >
     <EventOverlay />
     <main
       id="ticket-artwork"
