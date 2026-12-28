@@ -47,8 +47,8 @@ uniform float uTension;
 uniform float uPull;
 uniform float uProgress;
 
-vec3 printSample(sampler2D sheet, vec2 fit) {
-  vec2 uv = (vUv - 0.5) / fit + 0.5;
+vec3 printSample(sampler2D sheet, vec2 fit, vec2 point) {
+  vec2 uv = (point - 0.5) / fit + 0.5;
   if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) return vec3(1.0);
   vec4 ink = texture(sheet, uv);
   return mix(vec3(1.0), ink.rgb, ink.a);
@@ -62,6 +62,10 @@ float density(sampler2D sheet, vec2 uv, vec2 fit) {
 
 void main() {
   float progress = uProgress;
+  if (progress == 0.0 && uPresence == 0.0 && uTension == 0.0 && uPull == 0.0) {
+    color = vec4(printSample(uFront, uFrontFit, vUv), 1.0);
+    return;
+  }
   float travel = 4.0 * progress * (1.0 - progress);
   vec2 uv = vUv;
   vec2 p = uv - 0.5;
@@ -104,6 +108,8 @@ void main() {
 }`
 
 const frameRatio = 900 / 1027
+const driftDuration = 4.4
+const resumeDelay = 4500
 const clamp = (x: number, min: number, max: number) => Math.min(max, Math.max(min, x))
 const wrap = (x: number, count: number) => ((x % count) + count) % count
 const fit = (subject: number, container: number) =>
@@ -241,7 +247,7 @@ export function mountSurface(
   stage: HTMLElement,
   canvas: HTMLCanvasElement,
   sources: readonly { src: string }[],
-  onIndex: (index: number) => void,
+  onIndex: (index: number, automatic: boolean) => void,
   onRendering: (ready: boolean) => void,
 ) {
   const media = matchMedia('(prefers-reduced-motion: reduce)')
@@ -253,6 +259,8 @@ export function mountSurface(
   let x = 0, y = 0, wantedX = 0, wantedY = 0
   let hover = 0, wantedHover = 0, pull = 0, bend = 0
   let raf = 0, last = 0, wheelTimer = 0, wheelStart = 0
+  let idleTimer = 0, resumeAt = 0, paused = false
+  let drift: { from: number; elapsed: number } | undefined
   let width = stage.clientWidth, height = stage.clientHeight
   let visible = false
   let drag: {
@@ -261,7 +269,7 @@ export function mountSurface(
   } | undefined
 
   function wake() {
-    if (!raf) {
+    if (!raf && !document.hidden) {
       last = performance.now()
       raf = requestAnimationFrame(render)
     }
@@ -269,14 +277,31 @@ export function mountSurface(
 
   function render(now: number) {
     raf = 0
+    if (document.hidden) return
     const dt = clamp((now - last) / 1000, 1 / 240, 1 / 24)
     last = now
     const staticMode = media.matches || !renderer
+    const canDrift = !staticMode && !paused && !drag && !wheelTimer && now >= resumeAt && count > 1
+    if (canDrift && !drift && position === target && Number.isInteger(target) &&
+        slots[wrap(target, count)] && slots[wrap(target + 1, count)]) {
+      drift = { from: target, elapsed: 0 }
+    }
+    const automatic = Boolean(canDrift && drift)
     const ease = (from: number, to: number, rate: number) =>
       staticMode || Math.abs(to - from) < 0.0005 ? to : from + (to - from) * (1 - Math.exp(-rate * dt))
     if (staticMode) {
+      if (drift) target = Math.round(target)
+      drift = undefined
       position = Math.round(target)
       velocity = 0
+    } else if (canDrift && drift) {
+      drift.elapsed += dt
+      const t = Math.min(1, drift.elapsed / driftDuration)
+      // One horizontal transport phase drives both the fold and its trailing deformation.
+      const progress = t * t * (3 - 2 * t)
+      velocity = 6 * t * (1 - t) / driftDuration
+      target = position = drift.from + progress
+      if (t === 1) drift = undefined
     } else {
       // Critically damped tracking: direct while held, with a longer coast after release.
       const rate = drag ? 28 : wheelTimer ? 22 : 12
@@ -293,7 +318,7 @@ export function mountSurface(
     const nextIndex = wrap(Math.round(position), count)
     if (index !== nextIndex) {
       index = nextIndex
-      onIndex(index)
+      onIndex(index, automatic)
     }
     x = ease(x, wantedX, 15)
     y = ease(y, wantedY, 15)
@@ -311,7 +336,7 @@ export function mountSurface(
       renderer.draw(first, b ?? first, progress, width, height, x, y, hover, bend, pull)
       if (!visible) onRendering(visible = true)
     }
-    if (renderer && !staticMode && (position !== target || velocity !== 0 || x !== wantedX || y !== wantedY ||
+    if (renderer && !staticMode && (automatic || position !== target || velocity !== 0 || x !== wantedX || y !== wantedY ||
       hover !== wantedHover || bend !== 0 || pull !== (drag?.axis ? 1 : 0))) {
       raf = requestAnimationFrame(render)
     }
@@ -320,6 +345,12 @@ export function mountSurface(
   function choose(next: number) {
     target = next
     wake()
+  }
+  function holdDrift() {
+    drift = undefined
+    resumeAt = performance.now() + resumeDelay
+    clearTimeout(idleTimer)
+    idleTimer = window.setTimeout(wake, resumeDelay + 32)
   }
   function snapWheel() {
     if (!wheelTimer) return
@@ -333,6 +364,7 @@ export function mountSurface(
   function wheel(event: WheelEvent) {
     if (event.ctrlKey || event.metaKey || drag) return
     event.preventDefault()
+    holdDrift()
     const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? height : 1
     const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
     if (!wheelTimer) wheelStart = Math.round(target)
@@ -352,6 +384,7 @@ export function mountSurface(
   }
   function down(event: PointerEvent) {
     if (!event.isPrimary || event.button !== 0 || drag) return
+    holdDrift()
     snapWheel()
     const start = Math.round(target)
     const origin = renderer && !media.matches ? position : start
@@ -406,6 +439,7 @@ export function mountSurface(
     if (stage.hasPointerCapture(event.pointerId)) stage.releasePointerCapture(event.pointerId)
     track(event)
     if (cancelled) wantedHover = 0
+    holdDrift()
     choose(next)
   }
   function key(event: KeyboardEvent) {
@@ -413,15 +447,34 @@ export function mountSurface(
     const current = Math.round(target)
     const cycleStart = current - wrap(current, count)
     switch (event.key) {
+      case ' ':
+        event.preventDefault()
+        if (event.repeat || media.matches || !renderer) return
+        paused = !paused
+        drift = undefined
+        resumeAt = 0
+        clearTimeout(wheelTimer)
+        wheelTimer = 0
+        choose(current)
+        return
       case 'ArrowLeft': case 'ArrowUp': case 'PageUp': choose(current - 1); break
       case 'ArrowRight': case 'ArrowDown': case 'PageDown': choose(current + 1); break
       case 'Home': choose(cycleStart); break
       case 'End': choose(cycleStart + count - 1); break
       default: return
     }
+    holdDrift()
     clearTimeout(wheelTimer)
     wheelTimer = 0
     event.preventDefault()
+  }
+  function visibility() {
+    if (document.hidden) {
+      cancelAnimationFrame(raf)
+      raf = 0
+    } else {
+      wake()
+    }
   }
   function resize() {
     width = stage.clientWidth
@@ -467,6 +520,7 @@ export function mountSurface(
   canvas.addEventListener('webglcontextlost', lost, { signal })
   canvas.addEventListener('webglcontextrestored', restored, { signal })
   media.addEventListener('change', wake, { signal })
+  document.addEventListener('visibilitychange', visibility, { signal })
   window.addEventListener('resize', resize, { signal })
   const observer = new ResizeObserver(resize)
   observer.observe(stage)
@@ -477,6 +531,7 @@ export function mountSurface(
     observer.disconnect()
     cancelAnimationFrame(raf)
     clearTimeout(wheelTimer)
+    clearTimeout(idleTimer)
     images.forEach((image) => { image.onload = null; image.onerror = null })
     renderer?.dispose()
   }

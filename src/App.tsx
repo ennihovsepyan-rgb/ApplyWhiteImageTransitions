@@ -13,12 +13,16 @@ export default function App() {
   const stage = useRef<HTMLElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
   const [index, setIndex] = useState(0)
+  const [announcement, setAnnouncement] = useState('')
   const [rendering, setRendering] = useState(false)
   const [failed, setFailed] = useState<ReadonlySet<number>>(() => new Set())
 
   useEffect(() => {
     if (stage.current && canvas.current) {
-      return mountSurface(stage.current, canvas.current, artwork, setIndex, setRendering)
+      return mountSurface(stage.current, canvas.current, artwork, (next, automatic) => {
+        setIndex(next)
+        if (!automatic) setAnnouncement(artwork[next].name)
+      }, setRendering)
     }
   }, [])
 
@@ -35,9 +39,9 @@ export default function App() {
     >
       <p id="artwork-instructions" className="sr-only">
         BBVA. Su juventud ha caducado. EN30 Sin Retorno. 03/01/2027, 20:00:00.
-        Drag, scroll, or use the arrow keys to change the composition.
+        Drag, scroll, or use the arrow keys to change the composition. Press Space to pause or resume automatic motion.
       </p>
-      <p className="sr-only" aria-live="polite">{current.name}</p>
+      <p className="sr-only" aria-live="polite">{announcement}</p>
       {fallback !== undefined && (
         <img
           key={current.node}
