@@ -20,6 +20,7 @@ uniform float uPresence;
 uniform float uTension;
 uniform float uPull;
 uniform float uProgress;
+uniform float uTime;
 
 float hash(vec2 cell) {
   vec3 p = fract(vec3(cell.xyx) * 0.1031);
@@ -103,11 +104,15 @@ vec3 printSample(sampler2D sheet, vec2 fit, vec2 point, float motion, float effe
   return mix(ink, vec3(1.0), mist);
 }
 
-// A soft two-octave scan grain, applied in print space so it reads as part of the paper.
+// A soft two-octave scan grain tied to the print, plus a separate animated film-grain
+// layer laid over the top at a fixed 8% opacity so it reads as live, moving noise.
 vec3 applyGrain(vec3 base, vec2 uv) {
   float coarse = cloud(uv * 90.0) - 0.5;
   float fine = cloud(uv * 420.0) - 0.5;
-  return clamp(base + coarse * 0.018 + fine * 0.026, 0.0, 1.0);
+  vec3 withGrain = clamp(base + coarse * 0.018 + fine * 0.026, 0.0, 1.0);
+  float loopedTime = mod(uTime, 1000.0);
+  float animated = hash(gl_FragCoord.xy + vec2(loopedTime * 173.0, loopedTime * 251.0));
+  return mix(withGrain, vec3(animated), 0.08);
 }
 
 vec3 paperLight(vec3 ink, float exposure) {
@@ -257,7 +262,7 @@ function createRenderer(canvas: HTMLCanvasElement) {
   const point = gl.getAttribLocation(program, 'aPoint')
   gl.enableVertexAttribArray(point)
   gl.vertexAttribPointer(point, 2, gl.FLOAT, false, 0, 0)
-  const names = ['uPointer', 'uPresence', 'uTension', 'uPull', 'uFront', 'uBack', 'uFrontFit', 'uBackFit', 'uProgress'] as const
+  const names = ['uPointer', 'uPresence', 'uTension', 'uPull', 'uFront', 'uBack', 'uFrontFit', 'uBackFit', 'uProgress', 'uTime'] as const
   const uniform = Object.fromEntries(names.map((name) => [name, gl.getUniformLocation(program, name)])) as
     Record<typeof names[number], WebGLUniformLocation | null>
   gl.uniform1i(uniform.uFront, 0)
@@ -299,7 +304,7 @@ function createRenderer(canvas: HTMLCanvasElement) {
       textures.push(handle)
       return { handle, ratio: width / height }
     },
-    draw(a: Texture, b: Texture, progress: number, width: number, height: number, x: number, y: number, hover: number, bend: number, pull: number) {
+    draw(a: Texture, b: Texture, progress: number, width: number, height: number, x: number, y: number, hover: number, bend: number, pull: number, time: number) {
       const dpr = Math.min(window.devicePixelRatio || 1, 2, 4096 / Math.max(width, height), viewport[0] / width, viewport[1] / height)
       const w = Math.max(1, Math.round(width * dpr))
       const h = Math.max(1, Math.round(height * dpr))
@@ -320,6 +325,7 @@ function createRenderer(canvas: HTMLCanvasElement) {
       gl.uniform2f(uniform.uFrontFit, ...contain(a.ratio, w / h))
       gl.uniform2f(uniform.uBackFit, ...contain(b.ratio, w / h))
       gl.uniform1f(uniform.uProgress, progress)
+      gl.uniform1f(uniform.uTime, time)
       gl.drawArrays(gl.TRIANGLES, 0, vertices.length / 2)
     },
     dispose() {
@@ -423,11 +429,12 @@ export function mountSurface(
     const first = a ?? b ?? slots.find(Boolean)
     const progress = !staticMode && a && b && count > 1 ? position - floor : 0
     if (renderer && first && width && height && (visible || a || images[wrap(floor, count)]?.complete)) {
-      renderer.draw(first, b ?? first, progress, width, height, x, y, hover, bend, pull)
+      renderer.draw(first, b ?? first, progress, width, height, x, y, hover, bend, pull, now / 1000)
       if (!visible) onRendering(visible = true)
     }
-    if (renderer && !staticMode && (automatic || position !== target || velocity !== 0 || x !== wantedX || y !== wantedY ||
-      hover !== wantedHover || bend !== 0 || pull !== (drag?.axis ? 1 : 0))) {
+    // Keep redrawing at rest (not only while something is moving) so the animated
+    // film-grain overlay keeps playing; reduced-motion mode still freezes on a still frame.
+    if (renderer && !staticMode) {
       raf = requestAnimationFrame(render)
     }
   }
