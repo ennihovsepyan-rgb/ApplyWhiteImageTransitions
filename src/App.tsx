@@ -31,7 +31,18 @@ function DebugOverlay({ surfaceRef }: { surfaceRef: React.RefObject<ReturnType<t
   // Real velocity (VX/VY) is derived from the actual elapsed time and distance
   // between consecutive samples, never fabricated.
   useEffect(() => {
-    const sample = (x: number, y: number) => {
+    // Only show the crosshair while interacting with the animated stage itself,
+    // never over the header/footer UI (logo, story toggle, RSVP link, playback
+    // controls) — tapping those should hide it instead of relocating it there.
+    const onStage = (target: EventTarget | null) =>
+      target instanceof Element && Boolean(target.closest('#ticket-artwork'))
+    const sample = (x: number, y: number, target: EventTarget | null) => {
+      if (!onStage(target)) {
+        last.current = null
+        velocity.current = { vx: 0, vy: 0 }
+        setPointer(null)
+        return
+      }
       const t = performance.now()
       const prev = last.current
       if (prev) {
@@ -41,10 +52,10 @@ function DebugOverlay({ surfaceRef }: { surfaceRef: React.RefObject<ReturnType<t
       last.current = { x, y, t }
       setPointer({ x, y })
     }
-    const fromPointer = (event: PointerEvent) => sample(event.clientX, event.clientY)
+    const fromPointer = (event: PointerEvent) => sample(event.clientX, event.clientY, event.target)
     const fromTouch = (event: TouchEvent) => {
       const touch = event.touches[0] ?? event.changedTouches[0]
-      if (touch) sample(touch.clientX, touch.clientY)
+      if (touch) sample(touch.clientX, touch.clientY, event.target)
     }
     window.addEventListener('pointermove', fromPointer, { passive: true, capture: true })
     window.addEventListener('pointerdown', fromPointer, { passive: true, capture: true })
