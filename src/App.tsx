@@ -146,10 +146,13 @@ function DebugOverlay({ surfaceRef }: { surfaceRef: React.RefObject<ReturnType<t
           <div aria-hidden="true" className="pointer-events-none fixed z-50 w-px bg-black/25" style={{ left: pointer.x, top: barHeight, bottom: 0 }} />
           <div
             aria-hidden="true"
-            className="pointer-events-none fixed z-50 text-[15px] leading-none font-normal text-black/70"
-            style={{ left: pointer.x, top: pointer.y, transform: 'translate(-50%, -50%)' }}
+            className="pointer-events-none fixed z-50 h-9 w-9 -translate-x-1/2 -translate-y-1/2"
+            style={{ left: pointer.x, top: pointer.y }}
           >
-            +
+            {/* A true 0.8px-line mark, not a font glyph: a "+" character keeps a visible
+                minimum stroke from the font's own hinting even at its lightest weight. */}
+            <div className="absolute inset-x-0 top-1/2 h-[0.8px] -translate-y-1/2 bg-black/70" />
+            <div className="absolute inset-y-0 left-1/2 w-[0.8px] -translate-x-1/2 bg-black/70" />
           </div>
         </>
       )}
