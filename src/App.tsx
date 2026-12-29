@@ -308,6 +308,19 @@ export default function App() {
   const [rendering, setRendering] = useState(false)
   const [paused, setPaused] = useState(false)
   const [failed, setFailed] = useState<ReadonlySet<number>>(() => new Set())
+  // The plain <img> below is a real fallback for when WebGL genuinely can't render
+  // (or is still fetching its own copy of the same source), not a layer meant to be
+  // seen in the ordinary case - showing it immediately would flash the raw,
+  // un-effected ticket every load, before the canvas has a chance to take over with
+  // the intended look already applied. The canvas is normally ready well under this
+  // delay, so in the common case this fallback is never shown at all; it only
+  // surfaces if loading is genuinely slow or has failed, which is exactly when a
+  // fallback should appear.
+  const [canShowFallbackImg, setCanShowFallbackImg] = useState(false)
+  useEffect(() => {
+    const timer = window.setTimeout(() => setCanShowFallbackImg(true), 700)
+    return () => clearTimeout(timer)
+  }, [])
 
   useEffect(() => {
     if (stage.current && canvas.current) {
@@ -372,7 +385,7 @@ export default function App() {
           draggable={false}
           fetchPriority={index === 0 ? 'high' : 'auto'}
           onError={() => setFailed((previous) => new Set(previous).add(fallback))}
-          className="pointer-events-none absolute inset-0 size-full object-contain"
+          className={`pointer-events-none absolute inset-0 size-full object-contain ${rendering || !canShowFallbackImg ? 'invisible' : ''}`}
         />
       ) : <p className="absolute inset-0 grid place-items-center p-4 text-center font-mono text-sm">The ticket artwork couldn’t load.</p>}
       <canvas

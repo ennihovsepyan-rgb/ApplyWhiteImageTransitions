@@ -472,7 +472,7 @@ function createRenderer(canvas: HTMLCanvasElement) {
 }
 
 // An exposure pull: starts overexposed (no blur, no grain change) and gains contrast/density until full tone, almost no distortion - matches the 006.saga-pro.co reference.
-const loadingTune = { floor: 0.06, spread: 0.18, peak: 0.1, base: 1, rate: 1.0 }
+const loadingTune = { floor: 0.06, spread: 0.18, peak: 0.1, base: 1, rate: 3.2 }
 
 export function mountSurface(
   stage: HTMLElement,
@@ -506,6 +506,14 @@ export function mountSurface(
   let idleTimer = 0, resumeAt = 0, paused = false
   let drift: { from: number; elapsed: number } | undefined
   let width = stage.clientWidth, height = stage.clientHeight
+  // The size actually used for drawing only ever takes a reading once it has held
+  // for a full quiet period (see resize()/render() above) - this is what makes that
+  // safe to wait for without ever hanging: the loop that checks it keeps ticking
+  // every frame regardless of whether a draw happens, so the moment the quiet
+  // period elapses the very next frame commits it.
+  let sizeSettled = false
+  let stableSince = performance.now()
+  const sizeQuietMs = 80
   let visible = false
   let drag: {
     id: number; x: number; y: number; start: number; origin: number
@@ -572,6 +580,7 @@ export function mountSurface(
     pull = ease(pull, drag?.axis && !staticMode ? 1 : 0, 10)
     const speed = clamp(velocity * 0.23, -1, 1)
     bend = ease(bend, speed, Math.abs(speed) > Math.abs(bend) ? 15 : 6)
+    if (!sizeSettled && now - stableSince >= sizeQuietMs) sizeSettled = true
 
     const floor = Math.floor(position)
     const frontIndex = wrap(floor, count)
@@ -581,16 +590,17 @@ export function mountSurface(
     const first = a ?? b ?? slots.find(Boolean)
     const progress = !staticMode && a && b && count > 1 ? position - floor : 0
     // Guards against a real iOS Safari race: right after a fresh load, the browser's
-    // dynamic toolbar can still be animating away, so the very first clientWidth/
-    // clientHeight read on the stage element is sometimes a transient, far-too-small
-    // value before layout has actually settled. Drawing against that would size the
-    // canvas's own pixel buffer tiny, then have CSS stretch that sliver back up to
-    // the real display size - visible as evenly spaced vertical stretch bands until
-    // the ResizeObserver below fires again with the real size and corrects it. 48px
-    // is comfortably below any real layout size this stage ever has, so this only
-    // ever skips the bogus transient frame, never a legitimate small viewport.
-    const plausibleSize = width > 48 && height > 48
-    if (renderer && first && plausibleSize && (visible || a || images[wrap(floor, count)]?.complete)) {
+    // dynamic toolbar can still be animating away, so the stage element can report
+    // several different clientWidth/clientHeight values in quick succession before
+    // layout actually settles. A single plausible-looking reading isn't enough to
+    // trust - a mid-animation value can easily be "real" by any size threshold and
+    // still be wrong, which would size the canvas's own pixel buffer to that wrong
+    // value, then have CSS stretch it to the real display size: evenly spaced
+    // vertical stretch bands, visible until the next correction arrives. So instead
+    // of drawing on the first plausible reading, sizeSettled (set in resize(),
+    // below) only goes true once a reading has held for a full quiet period with no
+    // further change - the draw call below simply waits for that.
+    if (renderer && first && sizeSettled && (visible || a || images[wrap(floor, count)]?.complete)) {
       // Eases 0 -> 1 the moment there's a print to show (ease() itself snaps
       // straight to 1 in reduced-motion mode); stays at 1 forever after, so
       // this costs nothing once the loading touch has settled once.
@@ -758,8 +768,14 @@ export function mountSurface(
     }
   }
   function resize() {
-    width = stage.clientWidth
-    height = stage.clientHeight
+    const w = stage.clientWidth
+    const h = stage.clientHeight
+    if (w !== width || h !== height) {
+      width = w
+      height = h
+      sizeSettled = false
+      stableSince = performance.now()
+    }
     wake()
   }
   function lost(event: Event) {
