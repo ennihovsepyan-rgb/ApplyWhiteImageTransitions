@@ -21,6 +21,22 @@ uniform float uTension;
 uniform float uPull;
 uniform float uProgress;
 uniform float uTime;
+// 0 the moment the first print appears, eased to 1 shortly after and held there -
+// how much of the loading touch has settled. Only ever read inside the existing
+// pointer-distortion branch below (never a branch of its own): it fades the ink in
+// from the print's own paper tone through the print's own density/grain, at exactly
+// the same pace the distortion itself is letting go.
+uniform float uDevelop;
+// Per-preview tuning only: how visible the artwork stays at the very start
+// (uFloor), how much different regions clear at different moments instead of
+// one flat lift (uSpread), the loading touch's peak strength relative to a real
+// hover's (uPeak), and whether it develops toward the print's own blurred tone
+// (0) or toward flat white, an exposure pull (1) (uBase). The mechanism itself
+// never changes between previews - only these four numbers do.
+uniform float uFloor;
+uniform float uSpread;
+uniform float uPeak;
+uniform float uBase;
 
 float hash(vec2 cell) {
   vec3 p = fract(vec3(cell.xyx) * 0.1031);
@@ -38,6 +54,26 @@ float cloud(vec2 point) {
 
 vec3 onPaper(vec4 ink) {
   return mix(vec3(1.0), ink.rgb, ink.a);
+}
+
+// A genuine screen-space blur, in UV units independent of content scale - unlike
+// sampling a coarser mip level, which only smooths away fine grain and leaves
+// large bold shapes (like the ticket's own lettering) just as legible, this
+// blurs everything, text included, the way an out-of-focus lens would.
+vec3 softBlur(sampler2D sheet, vec2 fit, vec2 point, float radius) {
+  vec2 toneUV = (point - 0.5) / fit + 0.5;
+  if (radius < 0.0008) return onPaper(textureLod(sheet, toneUV, 1.0));
+  vec3 sum = onPaper(textureLod(sheet, toneUV, 2.0)) * 2.0;
+  float total = 2.0;
+  const int taps = 12;
+  for (int i = 0; i < taps; i++) {
+    float angle = (float(i) / float(taps)) * 6.28318;
+    float jitter = 0.55 + 0.45 * hash(vec2(float(i) * 3.1, 11.0));
+    vec2 offset = vec2(cos(angle), sin(angle)) * radius * jitter;
+    sum += onPaper(textureLod(sheet, toneUV + offset, 2.0));
+    total += 1.0;
+  }
+  return sum / total;
 }
 
 // Grow new grain and tonal detail from each print's edge palette, not a mirrored image band.
@@ -108,13 +144,17 @@ vec3 printSample(sampler2D sheet, vec2 fit, vec2 point, float motion, float effe
 
 // A soft two-octave scan grain tied to the print, plus a separate animated film-grain
 // layer laid over the top at a fixed 8% opacity so it reads as live, moving noise.
-vec3 applyGrain(vec3 base, vec2 uv) {
+// amount scales both layers together - 1.0 is the paper's normal, always-present
+// texture; during the loading blur it's eased down toward 0 so that phase reads
+// as a clean, grain-free blur, then gradually restored as the artwork itself
+// sharpens, so the grain reads as part of the print resolving, not a separate toggle.
+vec3 applyGrain(vec3 base, vec2 uv, float amount) {
   float coarse = cloud(uv * 90.0) - 0.5;
   float fine = cloud(uv * 420.0) - 0.5;
-  vec3 withGrain = clamp(base + coarse * 0.018 + fine * 0.026, 0.0, 1.0);
+  vec3 withGrain = clamp(base + (coarse * 0.018 + fine * 0.026) * amount, 0.0, 1.0);
   float loopedTime = mod(uTime, 1000.0);
   float animated = hash(gl_FragCoord.xy + vec2(loopedTime * 173.0, loopedTime * 251.0));
-  return mix(withGrain, vec3(animated), 0.08);
+  return mix(withGrain, vec3(animated), 0.08 * amount);
 }
 
 vec3 paperLight(vec3 ink, float exposure) {
@@ -172,7 +212,8 @@ void main() {
   float warp = mix(0.06, 1.0, outer);
   float light = mix(0.14, 1.0, outer);
   if (progress == 0.0 && uPresence == 0.0 && uTension == 0.0 && uPull == 0.0) {
-    color = vec4(applyGrain(printSample(uFront, uFrontFit, uv, 0.0, light), uv), 1.0);
+    vec3 ink = printSample(uFront, uFrontFit, uv, 0.0, light);
+    color = vec4(applyGrain(ink, uv, 1.0), 1.0);
     return;
   }
   float travel = 4.0 * progress * (1.0 - progress);
@@ -205,7 +246,46 @@ void main() {
   if (progress <= 0.0) {
     float coverage = mix(1.0, paperEdge(q, uFrontFit, margin, motion, 0.0, false), light);
     vec3 paper = printSample(uFront, uFrontFit, q, motion, light);
-    color = vec4(applyGrain(mix(vec3(1.0), paperLight(paper, pointerLight * light), coverage), uv), 1.0);
+    float grainAmount = 1.0;
+    if (uDevelop < 0.999) {
+      // Blur and exposure resolve together, like a lens pulling focus while the
+      // print is still overexposed - the reference's own look, not two separate
+      // effects: one texture read whose blur amount AND brightness both ease
+      // with the same local value, while the very same distortion above is
+      // still letting go. One settling motion: once uDevelop reaches 1 this
+      // costs nothing further.
+      // Organic, non-uniform clearing: a coarse, large-scale noise field offsets
+      // the local develop point so different regions settle at slightly
+      // different moments, instead of one flat lift happening everywhere at once.
+      float organic = cloud(uv * 3.1 + 11.0) - 0.5;
+      float local = clamp(uDevelop + organic * uSpread, 0.0, 1.0);
+      // A real screen-space blur radius, not a mip level - this genuinely
+      // softens everything, bold lettering included, the way a real lens would.
+      // But the reference keeps its own UI text and grid lines perfectly crisp
+      // throughout, only the photographic content behind them ever blurs - for
+      // us the ticket's own lettering is baked into the very same print, so
+      // the radius itself is weighted down wherever the print's own ink is
+      // darkest, keeping EN30/SIN RETORNO relatively legible while the paper
+      // and photographic grain around it carries almost all of the blur.
+      float ink = density(uFront, q, uFrontFit);
+      float radius = mix(0.055, 0.0, local) * mix(1.0, 0.12, smoothstep(0.32, 0.72, ink));
+      vec3 blurred = softBlur(uFront, uFrontFit, q, radius);
+      // The reference's own blur phase is clean and almost grain-free; our
+      // paper's grain reads as part of the print resolving, not already sitting
+      // under a smooth blur, so it eases in alongside the same local value
+      // instead of being there - at full strength - from the very first frame.
+      grainAmount = smoothstep(0.0, 1.0, local);
+      float g1 = cloud(uv * 180.0) - 0.5;
+      float g2 = cloud(uv * 420.0 + 71.0) - 0.5;
+      blurred = clamp(blurred + (g1 * 0.035 + g2 * 0.02) * grainAmount, 0.0, 1.0);
+      // Floored just above 0 for the paper itself; the ink's own darkness sets
+      // its own floor higher, so the lettering reads as present and dark from
+      // the very first frame instead of resolving later like the background.
+      float revealAmount = mix(max(uFloor, ink * 0.8), 1.0, local);
+      vec3 lit = mix(vec3(1.0), blurred, revealAmount);
+      paper = mix(lit, paper, smoothstep(0.82, 1.0, local));
+    }
+    color = vec4(applyGrain(mix(vec3(1.0), paperLight(paper, pointerLight * light), coverage), uv, grainAmount), 1.0);
     return;
   }
   float frontWeight = paperEdge(outgoing, uFrontFit, margin, motion, -0.10 * travel, true)
@@ -228,7 +308,7 @@ void main() {
   blend = mix(smoothstep(0.42, 0.58, blend), blend, blendGate);
   vec3 image = mix(front, back, blend);
   float protectedCoverage = mix(min(1.0, (frontWeight + backWeight) * 8.0), coverage, light);
-  color = vec4(applyGrain(mix(vec3(1.0), paperLight(image, whiteLift), protectedCoverage), uv), 1.0);
+  color = vec4(applyGrain(mix(vec3(1.0), paperLight(image, whiteLift), protectedCoverage), uv, 1.0), 1.0);
 }`
 
 const driftDuration = 3.6
@@ -282,7 +362,7 @@ function createRenderer(canvas: HTMLCanvasElement) {
   const point = gl.getAttribLocation(program, 'aPoint')
   gl.enableVertexAttribArray(point)
   gl.vertexAttribPointer(point, 2, gl.FLOAT, false, 0, 0)
-  const names = ['uPointer', 'uPresence', 'uTension', 'uPull', 'uFront', 'uBack', 'uFrontFit', 'uBackFit', 'uProgress', 'uTime'] as const
+  const names = ['uPointer', 'uPresence', 'uTension', 'uPull', 'uFront', 'uBack', 'uFrontFit', 'uBackFit', 'uProgress', 'uTime', 'uDevelop', 'uFloor', 'uSpread', 'uPeak', 'uBase'] as const
   const uniform = Object.fromEntries(names.map((name) => [name, gl.getUniformLocation(program, name)])) as
     Record<typeof names[number], WebGLUniformLocation | null>
   gl.uniform1i(uniform.uFront, 0)
@@ -324,7 +404,7 @@ function createRenderer(canvas: HTMLCanvasElement) {
       textures.push(handle)
       return { handle, ratio: width / height }
     },
-    draw(a: Texture, b: Texture, progress: number, width: number, height: number, x: number, y: number, hover: number, bend: number, pull: number, time: number) {
+    draw(a: Texture, b: Texture, progress: number, width: number, height: number, x: number, y: number, hover: number, bend: number, pull: number, time: number, develop: number, floor: number, spread: number, peak: number, base: number) {
       // Most modern phones report a devicePixelRatio of 3; capping at 2 rendered
       // the canvas at well under native resolution there, blurring fine print
       // detail (grain, small scratches) that stayed sharp on lower-DPR desktops.
@@ -349,6 +429,11 @@ function createRenderer(canvas: HTMLCanvasElement) {
       gl.uniform2f(uniform.uBackFit, ...contain(b.ratio, w / h))
       gl.uniform1f(uniform.uProgress, progress)
       gl.uniform1f(uniform.uTime, time)
+      gl.uniform1f(uniform.uDevelop, develop)
+      gl.uniform1f(uniform.uFloor, floor)
+      gl.uniform1f(uniform.uSpread, spread)
+      gl.uniform1f(uniform.uPeak, peak)
+      gl.uniform1f(uniform.uBase, base)
       gl.drawArrays(gl.TRIANGLES, 0, vertices.length / 2)
     },
     dispose() {
@@ -358,6 +443,9 @@ function createRenderer(canvas: HTMLCanvasElement) {
     },
   }
 }
+
+// An exposure pull: starts overexposed (no blur, no grain change) and gains contrast/density until full tone, almost no distortion - matches the 006.saga-pro.co reference.
+const loadingTune = { floor: 0.06, spread: 0.18, peak: 0.1, base: 1, rate: 1.0 }
 
 export function mountSurface(
   stage: HTMLElement,
@@ -375,6 +463,14 @@ export function mountSurface(
   let target = 0, position = 0, velocity = 0, index = 0
   let x = 0, y = 0, wantedX = 0, wantedY = 0
   let hover = 0, wantedHover = 0, pull = 0, bend = 0
+  // The loading state is not a separate effect: it is a virtual, centered "touch" on the
+  // same pointer-distortion path real hover already uses (uPresence), held at full
+  // strength the moment the first print appears and letting go exactly like a hover
+  // release - while, on that same timeline, the ink develops in through the print's own
+  // density and grain (uDevelop). One settle clock drives both, so they always start and
+  // finish together: 0 the moment the first print appears, eased to 1 once and held
+  // there for good, after which the shader's own presence==0 fast path takes back over.
+  let settle = 0
   let raf = 0, last = 0, wheelTimer = 0, wheelStart = 0
   let idleTimer = 0, resumeAt = 0, paused = false
   let drift: { from: number; elapsed: number } | undefined
@@ -398,7 +494,9 @@ export function mountSurface(
     const dt = clamp((now - last) / 1000, 1 / 240, 1 / 24)
     last = now
     const staticMode = media.matches || !renderer
-    const canDrift = !staticMode && !paused && !drag && !wheelTimer && now >= resumeAt && count > 1
+    // Also wait for the loading touch to let go: starting a drift mid-settle would cut the
+    // release short instead of letting it finish, same as interrupting a real hover.
+    const canDrift = !staticMode && !paused && !drag && !wheelTimer && now >= resumeAt && count > 1 && settle > 0.98
     if (canDrift && !drift && position === target && Number.isInteger(target) &&
         slots[wrap(target, count)] && slots[wrap(target + 1, count)]) {
       drift = { from: target, elapsed: 0 }
@@ -452,7 +550,14 @@ export function mountSurface(
     const first = a ?? b ?? slots.find(Boolean)
     const progress = !staticMode && a && b && count > 1 ? position - floor : 0
     if (renderer && first && width && height && (visible || a || images[wrap(floor, count)]?.complete)) {
-      renderer.draw(first, b ?? first, progress, width, height, x, y, hover, bend, pull, now / 1000)
+      // Eases 0 -> 1 the moment there's a print to show (ease() itself snaps
+      // straight to 1 in reduced-motion mode); stays at 1 forever after, so
+      // this costs nothing once the loading touch has settled once.
+      settle = ease(settle, 1, loadingTune.rate)
+      // A slight distortion, not the full strength a real touch can reach: the artwork
+      // itself must stay the clear, recognizable thing throughout, not a separate warp.
+      const presence = Math.max(hover, (1 - settle) * loadingTune.peak)
+      renderer.draw(first, b ?? first, progress, width, height, x, y, presence, bend, pull, now / 1000, settle, loadingTune.floor, loadingTune.spread, loadingTune.peak, loadingTune.base)
       if (!visible) onRendering(visible = true)
     }
     // Keep redrawing at rest (not only while something is moving) so the animated
