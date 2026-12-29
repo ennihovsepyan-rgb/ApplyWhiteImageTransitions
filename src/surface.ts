@@ -502,6 +502,16 @@ export function mountSurface(
   // reported by that component once mounted/resized - 0 until then, which the
   // shader treats as "no band to draw".
   let barHeightPx = 0
+  // The fraction actually sent to the shader is eased toward barHeightPx/height
+  // rather than snapping straight to it (same pattern as every other driven value
+  // here, e.g. x/y/hover above): a stage-size reading that's transiently wrong
+  // during the iOS resize race would otherwise spike this ratio for a single
+  // frame, and because the yellow band is a real part of the shader's own tone
+  // mix rather than a flat color, a huge one-frame spike doesn't read as "band
+  // briefly too tall" - it reads as a smear of mixed-in yellow bleeding across
+  // whatever photographic content sat under the wrong UV range that frame. Easing
+  // it keeps the same mechanism but removes the single-frame jump that exposes it.
+  let barFrac = 0
   let raf = 0, last = 0, wheelTimer = 0, wheelStart = 0
   let idleTimer = 0, resumeAt = 0, paused = false
   let drift: { from: number; elapsed: number } | undefined
@@ -608,7 +618,8 @@ export function mountSurface(
       // A slight distortion, not the full strength a real touch can reach: the artwork
       // itself must stay the clear, recognizable thing throughout, not a separate warp.
       const presence = Math.max(hover, (1 - settle) * loadingTune.peak)
-      const barFrac = height ? clamp(barHeightPx / height, 0, 1) : 0
+      const wantedBarFrac = height ? clamp(barHeightPx / height, 0, 1) : 0
+      barFrac = ease(barFrac, wantedBarFrac, 10)
       renderer.draw(first, b ?? first, progress, width, height, x, y, presence, bend, pull, now / 1000, settle, loadingTune.floor, loadingTune.spread, loadingTune.peak, loadingTune.base, barFrac)
       if (!visible) onRendering(visible = true)
     }
