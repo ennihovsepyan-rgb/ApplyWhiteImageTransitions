@@ -280,6 +280,7 @@ function EventOverlay() {
 export default function App() {
   const stage = useRef<HTMLElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
+  const footer = useRef<HTMLElement>(null)
   const surface = useRef<ReturnType<typeof mountSurface> | null>(null)
   const [viewportHeight, setViewportHeight] = useState<number | null>(
     () => window.visualViewport?.height ?? window.innerHeight,
@@ -320,6 +321,23 @@ export default function App() {
         controls.dispose()
       }
     }
+  }, [])
+
+  // Blurs the footer in on the same develop clock as the artwork's own reveal, then
+  // settles to fully sharp once loading finishes - applied only to the footer, not
+  // the header, logo, debug bar or artwork, which stay sharp throughout.
+  useEffect(() => {
+    let frame: number
+    const tick = () => {
+      const settle = surface.current?.getTelemetry().settle ?? 1
+      if (footer.current) {
+        footer.current.style.filter = `blur(${(1 - settle) * 6}px)`
+        footer.current.style.opacity = `${0.2 + settle * 0.8}`
+      }
+      frame = requestAnimationFrame(tick)
+    }
+    frame = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(frame)
   }, [])
 
   const fallback = [index, ...artwork.keys()].find((i) => !failed.has(i))
@@ -364,7 +382,7 @@ export default function App() {
       />
       <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-black/10" />
     </main>
-    <footer id="app-footer" aria-label="Artwork controls" className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex flex-wrap items-end justify-between gap-x-1 pr-[max(0px,env(safe-area-inset-right))] pl-[max(0px,env(safe-area-inset-left))] pb-[max(4px,env(safe-area-inset-bottom))] lg:pb-[17px] lg:pr-[12px] lg:pl-[12px] lg:pt-0 font-mono text-[clamp(9px,2.45vw,12px)] leading-[0.98] tracking-[-0.025em] text-white uppercase mix-blend-difference">
+    <footer ref={footer} id="app-footer" aria-label="Artwork controls" className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex flex-wrap items-end justify-between gap-x-1 pr-[max(0px,env(safe-area-inset-right))] pl-[max(0px,env(safe-area-inset-left))] pb-[max(4px,env(safe-area-inset-bottom))] lg:pb-[17px] lg:pr-[12px] lg:pl-[12px] lg:pt-0 font-mono text-[clamp(9px,2.45vw,12px)] leading-[0.98] tracking-[-0.025em] text-white uppercase mix-blend-difference">
       {artworkSteps.filter(({ direction }) => direction < 0).map(({ direction, label, icon }) => (
         <button
           key={direction}
