@@ -30,6 +30,7 @@ react(),
       figmaReactRefreshBoundaryFallback(),
       figmaMakeKitPlugin({ storiesGlob: '/src/**/*.stories.{ts,tsx,js,jsx}' }),
       figmaLinkedPackageSourcemaps(),
+      inlineStylesheet(),
     ],
     resolve: {
       alias: {
@@ -219,6 +220,46 @@ function figmaSiteConfiguration(config: FigmaSiteConfiguration): Plugin {
           html: result,
           tags,
         }
+      },
+    },
+  }
+}
+
+/**
+ * Vite's own build output places the entry's `<script type="module">` before
+ * its extracted `<link rel="stylesheet">` in the built `<head>`. A pending
+ * external stylesheet only blocks the page from painting for a limited grace
+ * period - browsers give up waiting past their own render-blocking timeout
+ * (observed experimentally here: Chromium paints anyway past roughly three
+ * seconds) and paint whatever exists so far, styles or not. On a slow mobile
+ * connection this produces exactly the flash reported: raw, unstyled text
+ * where the header's monospace layout should be, native browser placeholder
+ * boxes (often a flat grey) where Tailwind's `absolute`/`inset-0`-positioned
+ * images and the `fixed` yellow debug bar should be - since the WebGL canvas
+ * itself does not depend on CSS at all, the ticket artwork can even be
+ * drawing correctly underneath this unstyled frame. Reordering the tags
+ * only narrows the race; it does not remove it. Inline the whole stylesheet
+ * (it is small - about 18KB) directly into the document instead, so there
+ * is no separate network request for base styling to race against at all:
+ * the styles are present the instant the HTML itself is parsed.
+ */
+function inlineStylesheet(): Plugin {
+  return {
+    name: 'inline-stylesheet',
+    enforce: 'post',
+    transformIndexHtml: {
+      order: 'post',
+      handler(html, ctx) {
+        const bundle = ctx.bundle
+        if (!bundle) return html
+        const linkRe = /<link[^>]*rel=["']stylesheet["'][^>]*href=["']([^"']+)["'][^>]*>\s*/g
+        return html.replace(linkRe, (full, href: string) => {
+          const asset = Object.values(bundle).find(
+            (chunk) => chunk.type === 'asset' && href.endsWith(chunk.fileName),
+          )
+          if (!asset || asset.type !== 'asset' || typeof asset.source !== 'string') return full
+          return `<style>${asset.source}</style>`
+        })
       },
     },
   }
