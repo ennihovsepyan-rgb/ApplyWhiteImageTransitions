@@ -180,7 +180,12 @@ vec3 applyYellowBand(vec3 base, vec2 uv, float strength, float barFrac) {
   // The feather itself scales with the band's own (real, DOM-measured) height - a
   // fixed-width feather would either swallow a thin band whole or barely dent a
   // tall one, so neither reads as this exact surface softly letting go of its edge.
-  float feather = max(0.003, barFrac * (0.5 + edgeNoise * 0.3));
+  float featherSoft = barFrac * (0.5 + edgeNoise * 0.3);
+  // Rides the same develop/settle clock as strength itself (0 at the very first
+  // print, 1 once settled): the edge starts as soft as the rest of the loading
+  // reveal, then draws itself in to a crisp line by the time everything else has
+  // sharpened, instead of staying permanently soft or snapping to sharp in one step.
+  float feather = mix(featherSoft, 0.0015, smoothstep(0.0, 1.0, strength));
   float bleed = smoothstep(0.0, feather, barFrac - uv.y);
   vec3 yellow = vec3(0.992, 0.878, 0.278);
   return mix(base, yellow, clamp(bleed * strength, 0.0, 1.0));
