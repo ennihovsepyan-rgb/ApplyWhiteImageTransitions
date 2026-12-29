@@ -549,7 +549,17 @@ export function mountSurface(
     const b = slots[backIndex]
     const first = a ?? b ?? slots.find(Boolean)
     const progress = !staticMode && a && b && count > 1 ? position - floor : 0
-    if (renderer && first && width && height && (visible || a || images[wrap(floor, count)]?.complete)) {
+    // Guards against a real iOS Safari race: right after a fresh load, the browser's
+    // dynamic toolbar can still be animating away, so the very first clientWidth/
+    // clientHeight read on the stage element is sometimes a transient, far-too-small
+    // value before layout has actually settled. Drawing against that would size the
+    // canvas's own pixel buffer tiny, then have CSS stretch that sliver back up to
+    // the real display size - visible as evenly spaced vertical stretch bands until
+    // the ResizeObserver below fires again with the real size and corrects it. 48px
+    // is comfortably below any real layout size this stage ever has, so this only
+    // ever skips the bogus transient frame, never a legitimate small viewport.
+    const plausibleSize = width > 48 && height > 48
+    if (renderer && first && plausibleSize && (visible || a || images[wrap(floor, count)]?.complete)) {
       // Eases 0 -> 1 the moment there's a print to show (ease() itself snaps
       // straight to 1 in reduced-motion mode); stays at 1 forever after, so
       // this costs nothing once the loading touch has settled once.
