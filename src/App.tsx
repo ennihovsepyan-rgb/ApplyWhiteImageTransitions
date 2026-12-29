@@ -164,6 +164,11 @@ const artworkSteps = [
 
 function EventOverlay() {
   const [logoFailed, setLogoFailed] = useState(false)
+  // The logo is 3 separate SVG files; each pops in the instant its own request
+  // finishes, so showing them as they arrive reads as the logo loading in broken
+  // pieces. Keep them all invisible (already fetching) until every part is in,
+  // then reveal the whole mark at once — no spinner, no fade, just one less step.
+  const [logoLoaded, setLogoLoaded] = useState<ReadonlySet<string>>(() => new Set())
   const [storyOpen, setStoryOpen] = useState(false)
   const story = useRef<HTMLElement>(null)
   const storyBlur = useRef<HTMLDivElement>(null)
@@ -222,7 +227,8 @@ function EventOverlay() {
               src={`${import.meta.env.BASE_URL}assets/${file}`}
               alt=""
               draggable={false}
-              className={`absolute top-0 block h-auto ${slot}`}
+              className={`absolute top-0 block h-auto ${slot} ${logoLoaded.size === logoParts.length ? '' : 'invisible'}`}
+              onLoad={() => setLogoLoaded((previous) => (previous.has(node) ? previous : new Set(previous).add(node)))}
               onError={() => setLogoFailed(true)}
             />
           ))}
@@ -263,7 +269,9 @@ export default function App() {
   const stage = useRef<HTMLElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
   const surface = useRef<ReturnType<typeof mountSurface> | null>(null)
-  const [viewportHeight, setViewportHeight] = useState<number | null>(null)
+  const [viewportHeight, setViewportHeight] = useState<number | null>(
+    () => window.visualViewport?.height ?? window.innerHeight,
+  )
   const [index, setIndex] = useState(0)
   const [announcement, setAnnouncement] = useState('')
 
@@ -284,20 +292,6 @@ export default function App() {
     }
   }, [])
 
-  // Safari only recalculates its toolbar / dvh metrics in response to an actual
-  // scroll gesture. This page has no scrollable content of its own (dragging the
-  // artwork doesn't scroll the page), so that gesture never naturally happens and
-  // Safari's chrome can stay expanded indefinitely. Create a 1px scrollable nudge
-  // once on mount so it settles on the currently-visible height immediately.
-  useEffect(() => {
-    const original = document.body.style.height
-    document.body.style.height = `${window.innerHeight + 1}px`
-    window.scrollTo(0, 1)
-    requestAnimationFrame(() => {
-      window.scrollTo(0, 0)
-      document.body.style.height = original
-    })
-  }, [])
   const [rendering, setRendering] = useState(false)
   const [paused, setPaused] = useState(false)
   const [failed, setFailed] = useState<ReadonlySet<number>>(() => new Set())

@@ -8,6 +8,11 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="EN30" />
+    <!-- Must match artwork[0].file in src/App.tsx: starts the fetch of the first
+         ticket photo immediately, in parallel with JS parsing, instead of waiting
+         for React to mount and set the <img src> — shrinking the gap before it
+         can paint. -->
+    <link rel="preload" as="image" fetchpriority="high" href="/assets/559-179.png" />
     <link rel="apple-touch-icon" href="https://en-30.vercel.app/favicon-v2.png" />
     <link rel="icon" type="image/x-icon" href="https://en-30.vercel.app/favicon.ico" />
     <link rel="icon" type="image/png" sizes="128x128" href="https://en-30.vercel.app/favicon-v2.png" />
