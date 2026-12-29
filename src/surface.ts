@@ -312,7 +312,7 @@ void main() {
 }`
 
 const driftDuration = 3.6
-const artworkHold = 0.85
+const artworkHold = 0.3
 const resumeDelay = 4500
 const clamp = (x: number, min: number, max: number) => Math.min(max, Math.max(min, x))
 const wrap = (x: number, count: number) => ((x % count) + count) % count
@@ -496,7 +496,7 @@ export function mountSurface(
     const staticMode = media.matches || !renderer
     // Also wait for the loading touch to let go: starting a drift mid-settle would cut the
     // release short instead of letting it finish, same as interrupting a real hover.
-    const canDrift = !staticMode && !paused && !drag && !wheelTimer && now >= resumeAt && count > 1 && settle > 0.98
+    const canDrift = !staticMode && !paused && !drag && !wheelTimer && now >= resumeAt && count > 1 && settle > 0.88
     if (canDrift && !drift && position === target && Number.isInteger(target) &&
         slots[wrap(target, count)] && slots[wrap(target + 1, count)]) {
       drift = { from: target, elapsed: 0 }
@@ -785,7 +785,7 @@ export function mountSurface(
     renderer?.dispose()
   }
   function getTelemetry() {
-    return { x, y, hover, bend, pull, velocity, position }
+    return { x, y, hover, bend, pull, velocity, position, settle }
   }
 
   return { step, togglePlayback, dispose, getTelemetry }
