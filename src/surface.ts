@@ -218,11 +218,14 @@ void main() {
   vec3 back = printSample(uBack, uBackFit, incoming, motion, light);
   float blend = backWeight / max(0.0001, frontWeight + backWeight);
   // At the center favor the stronger print instead of double-exposing its lettering, but
-  // ease across the midpoint over a wide band rather than a near-binary swap: on a device
-  // that extends vertically (mobile), this protected center zone spans nearly the whole
-  // photo (there's no horizontal extension to shrink it), so a narrow swap band read as a
-  // hard vertical seam running right through the artwork.
-  blend = mix(smoothstep(0.15, 0.85, blend), blend, outer);
+  // only where "outer" actually means the gentle side margins it was built for: a device
+  // that extends sideways (desktop). "outer"'s abs(p.x) term has no such reference on a
+  // device that instead extends vertically (mobile) - the photo fills the full width, so
+  // that term stays near zero across almost the whole image, and its swap band (even a
+  // wide one) still produces a vertical seam wherever the two prints' weights happen to
+  // cross. Bypass the swap there and keep the natural double-exposure blend throughout.
+  float blendGate = ticketWidth < 0.999 ? outer : 1.0;
+  blend = mix(smoothstep(0.42, 0.58, blend), blend, blendGate);
   vec3 image = mix(front, back, blend);
   float protectedCoverage = mix(min(1.0, (frontWeight + backWeight) * 8.0), coverage, light);
   color = vec4(applyGrain(mix(vec3(1.0), paperLight(image, whiteLift), protectedCoverage), uv), 1.0);
