@@ -107,12 +107,16 @@ function DebugOverlay({ surfaceRef }: { surfaceRef: React.RefObject<ReturnType<t
 
   useEffect(() => {
     if (!bar.current) return
-    const update = () => setBarHeight(bar.current?.getBoundingClientRect().height ?? 0)
+    const update = () => {
+      const height = bar.current?.getBoundingClientRect().height ?? 0
+      setBarHeight(height)
+      surfaceRef.current?.setBarHeight(height)
+    }
     update()
     const observer = new ResizeObserver(update)
     observer.observe(bar.current)
     return () => observer.disconnect()
-  }, [])
+  }, [surfaceRef])
 
   // Pull the shader's own live interaction state (the same values driving the
   // on-screen warp/tilt right now) for Z/rotation, so none of it is invented.
@@ -121,6 +125,11 @@ function DebugOverlay({ surfaceRef }: { surfaceRef: React.RefObject<ReturnType<t
       const t = surfaceRef.current?.getTelemetry()
       const p = last.current
       const { vx, vy } = velocity.current
+      // Re-report on every tick rather than relying solely on the resize observer
+      // below: that observer's own first callback can fire before surfaceRef.current
+      // exists yet (child effects run before the parent's own mountSurface call),
+      // silently dropping the one report that would have mattered.
+      surfaceRef.current?.setBarHeight(bar.current?.getBoundingClientRect().height ?? 0)
       setLine(
         `X:${p ? Math.round(p.x) : '-'} Y:${p ? Math.round(p.y) : '-'} ` +
         `Z:${t ? Math.round(t.hover * 100) : 0} ` +
@@ -136,8 +145,7 @@ function DebugOverlay({ surfaceRef }: { surfaceRef: React.RefObject<ReturnType<t
       <div
         ref={bar}
         aria-hidden="true"
-        style={loadingRevealStyle}
-        className="pointer-events-none fixed inset-x-0 top-0 z-50 overflow-hidden whitespace-nowrap bg-yellow-300 px-1 lg:px-4 font-mono text-[9px] leading-[14px] text-black"
+        className="pointer-events-none fixed inset-x-0 top-0 z-50 overflow-hidden whitespace-nowrap px-1 lg:px-4 font-mono text-[9px] leading-[14px] text-black"
       >
         {line}
       </div>
@@ -213,7 +221,7 @@ function EventOverlay() {
         className="pointer-events-none absolute z-10 backdrop-blur-md [mask-composite:intersect] [mask-image:linear-gradient(to_right,transparent,black_24px,black_calc(100%_-_24px),transparent),linear-gradient(to_bottom,transparent,black_16px,black_calc(100%_-_16px),transparent)]"
       />
     )}
-    <header style={loadingRevealStyle} className="pointer-events-none absolute inset-x-0 top-0 z-20 grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-[0.65em] pr-[max(4px,env(safe-area-inset-right))] pl-[max(4px,env(safe-area-inset-left))] pt-[max(clamp(14px,5vw,32px),env(safe-area-inset-top))] lg:pt-[32px] lg:pr-4 lg:pl-4 lg:pb-0 font-mono text-[clamp(9px,2.45vw,12px)] leading-[0.98] font-normal tracking-[-0.025em] text-white uppercase mix-blend-difference">
+    <header className="pointer-events-none absolute inset-x-0 top-0 z-20 grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-[0.65em] pr-[max(4px,env(safe-area-inset-right))] pl-[max(4px,env(safe-area-inset-left))] pt-[max(clamp(14px,5vw,32px),env(safe-area-inset-top))] lg:pt-[32px] lg:pr-4 lg:pl-4 lg:pb-0 font-mono text-[clamp(9px,2.45vw,12px)] leading-[0.98] font-normal tracking-[-0.025em] text-white uppercase mix-blend-difference">
       {storyOpen ? (
         <section ref={story} id="ticket-story" aria-label="Ticket design story" className="col-span-2 col-start-1 row-start-1 min-w-0">
           <p className="before:float-right before:h-[1lh] before:w-13 before:content-['']">My phone was stolen. I spent half the year in Spanish banks. One of them handed me a ticket numbered EN30.</p>
@@ -269,40 +277,10 @@ function EventOverlay() {
   )
 }
 
-// Reads the same settle value driving the canvas's own loading reveal (surface.ts)
-// and writes it onto the root element as CSS custom properties, so every UI layer
-// below it - header, footer, the debug bar - can blur/fade in on the exact same
-// timeline as the artwork, without each one polling the surface separately. Direct
-// style writes, not React state, so this costs nothing once settle reaches 1.
-function useLoadingReveal(root: React.RefObject<HTMLDivElement | null>, surfaceRef: React.RefObject<ReturnType<typeof mountSurface> | null>) {
-  useEffect(() => {
-    let raf = 0
-    const tick = () => {
-      const settle = surfaceRef.current?.getTelemetry().settle ?? 1
-      const t = Math.min(1, Math.max(0, settle))
-      if (root.current) {
-        root.current.style.setProperty('--loading-blur', `${((1 - t) * 6).toFixed(2)}px`)
-        root.current.style.setProperty('--loading-opacity', `${(0.45 + t * 0.55).toFixed(3)}`)
-      }
-      if (t < 0.999) raf = requestAnimationFrame(tick)
-      else if (root.current) {
-        root.current.style.removeProperty('--loading-blur')
-        root.current.style.removeProperty('--loading-opacity')
-      }
-    }
-    raf = requestAnimationFrame(tick)
-    return () => cancelAnimationFrame(raf)
-  }, [root, surfaceRef])
-}
-
-const loadingRevealStyle = { filter: 'blur(var(--loading-blur, 0px))', opacity: 'var(--loading-opacity, 1)' } as const
-
 export default function App() {
-  const root = useRef<HTMLDivElement>(null)
   const stage = useRef<HTMLElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
   const surface = useRef<ReturnType<typeof mountSurface> | null>(null)
-  useLoadingReveal(root, surface)
   const [viewportHeight, setViewportHeight] = useState<number | null>(
     () => window.visualViewport?.height ?? window.innerHeight,
   )
@@ -349,7 +327,6 @@ export default function App() {
 
   return (<div
     id="app-root"
-    ref={root}
     className="relative isolate h-dvh w-full bg-white"
     style={viewportHeight ? { height: `${viewportHeight}px` } : undefined}
   >
@@ -387,7 +364,7 @@ export default function App() {
       />
       <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-black/10" />
     </main>
-    <footer id="app-footer" aria-label="Artwork controls" style={loadingRevealStyle} className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex flex-wrap items-end justify-between gap-x-1 pr-[max(0px,env(safe-area-inset-right))] pl-[max(0px,env(safe-area-inset-left))] pb-[max(4px,env(safe-area-inset-bottom))] lg:pb-[17px] lg:pr-[12px] lg:pl-[12px] lg:pt-0 font-mono text-[clamp(9px,2.45vw,12px)] leading-[0.98] tracking-[-0.025em] text-white uppercase mix-blend-difference">
+    <footer id="app-footer" aria-label="Artwork controls" className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex flex-wrap items-end justify-between gap-x-1 pr-[max(0px,env(safe-area-inset-right))] pl-[max(0px,env(safe-area-inset-left))] pb-[max(4px,env(safe-area-inset-bottom))] lg:pb-[17px] lg:pr-[12px] lg:pl-[12px] lg:pt-0 font-mono text-[clamp(9px,2.45vw,12px)] leading-[0.98] tracking-[-0.025em] text-white uppercase mix-blend-difference">
       {artworkSteps.filter(({ direction }) => direction < 0).map(({ direction, label, icon }) => (
         <button
           key={direction}

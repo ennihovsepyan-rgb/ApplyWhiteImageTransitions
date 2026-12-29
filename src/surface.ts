@@ -37,6 +37,11 @@ uniform float uFloor;
 uniform float uSpread;
 uniform float uPeak;
 uniform float uBase;
+// Normalized height (0-1 of the canvas) of the debug coordinates readout's own DOM
+// bar, measured and reported by that component in real pixels - 0 means it isn't
+// mounted yet, or has no height. Lets its own yellow live in this shader as a true
+// part of the print instead of a separate flat rectangle laid over it.
+uniform float uBarFrac;
 
 float hash(vec2 cell) {
   vec3 p = fract(vec3(cell.xyx) * 0.1031);
@@ -163,6 +168,24 @@ vec3 paperLight(vec3 ink, float exposure) {
   return 1.0 - (1.0 - ink) * (1.0 - clamp(exposure * highlight, 0.0, 1.0));
 }
 
+// Keeps the debug readout's own yellow as part of the same printed surface instead
+// of a flat rectangle laid over it: an organic, noise-broken edge lets the color
+// bleed into the paper below rather than meeting it in a hard line, and its own
+// strength rides the identical develop clock as the artwork's own reveal (0 at the
+// very first frame, 1 once settled and forever after), so it arrives as one
+// continuous transition instead of a separately animated layer.
+vec3 applyYellowBand(vec3 base, vec2 uv, float strength, float barFrac) {
+  if (barFrac <= 0.0 || strength <= 0.0) return base;
+  float edgeNoise = cloud(uv * vec2(11.0, 17.0) + 4.0) - 0.5;
+  // The feather itself scales with the band's own (real, DOM-measured) height - a
+  // fixed-width feather would either swallow a thin band whole or barely dent a
+  // tall one, so neither reads as this exact surface softly letting go of its edge.
+  float feather = max(0.003, barFrac * (0.5 + edgeNoise * 0.3));
+  float bleed = smoothstep(0.0, feather, barFrac - uv.y);
+  vec3 yellow = vec3(0.992, 0.878, 0.278);
+  return mix(base, yellow, clamp(bleed * strength, 0.0, 1.0));
+}
+
 // sweep: true for the cross-fade transition calls (point has been offset by the sweep).
 // On a device with no horizontal compression (fit.x >= fit.y — it instead extends
 // content vertically, e.g. a portrait/mobile viewport), there is no real edge on the X
@@ -213,6 +236,7 @@ void main() {
   float light = mix(0.14, 1.0, outer);
   if (progress == 0.0 && uPresence == 0.0 && uTension == 0.0 && uPull == 0.0) {
     vec3 ink = printSample(uFront, uFrontFit, uv, 0.0, light);
+    ink = applyYellowBand(ink, uv, 1.0, uBarFrac);
     color = vec4(applyGrain(ink, uv, 1.0), 1.0);
     return;
   }
@@ -285,7 +309,8 @@ void main() {
       vec3 lit = mix(vec3(1.0), blurred, revealAmount);
       paper = mix(lit, paper, smoothstep(0.82, 1.0, local));
     }
-    color = vec4(applyGrain(mix(vec3(1.0), paperLight(paper, pointerLight * light), coverage), uv, grainAmount), 1.0);
+    vec3 resting = applyYellowBand(mix(vec3(1.0), paperLight(paper, pointerLight * light), coverage), uv, uDevelop, uBarFrac);
+    color = vec4(applyGrain(resting, uv, grainAmount), 1.0);
     return;
   }
   float frontWeight = paperEdge(outgoing, uFrontFit, margin, motion, -0.10 * travel, true)
@@ -308,7 +333,8 @@ void main() {
   blend = mix(smoothstep(0.42, 0.58, blend), blend, blendGate);
   vec3 image = mix(front, back, blend);
   float protectedCoverage = mix(min(1.0, (frontWeight + backWeight) * 8.0), coverage, light);
-  color = vec4(applyGrain(mix(vec3(1.0), paperLight(image, whiteLift), protectedCoverage), uv, 1.0), 1.0);
+  vec3 crossfade = applyYellowBand(mix(vec3(1.0), paperLight(image, whiteLift), protectedCoverage), uv, uDevelop, uBarFrac);
+  color = vec4(applyGrain(crossfade, uv, 1.0), 1.0);
 }`
 
 const driftDuration = 3.6
@@ -362,7 +388,7 @@ function createRenderer(canvas: HTMLCanvasElement) {
   const point = gl.getAttribLocation(program, 'aPoint')
   gl.enableVertexAttribArray(point)
   gl.vertexAttribPointer(point, 2, gl.FLOAT, false, 0, 0)
-  const names = ['uPointer', 'uPresence', 'uTension', 'uPull', 'uFront', 'uBack', 'uFrontFit', 'uBackFit', 'uProgress', 'uTime', 'uDevelop', 'uFloor', 'uSpread', 'uPeak', 'uBase'] as const
+  const names = ['uPointer', 'uPresence', 'uTension', 'uPull', 'uFront', 'uBack', 'uFrontFit', 'uBackFit', 'uProgress', 'uTime', 'uDevelop', 'uFloor', 'uSpread', 'uPeak', 'uBase', 'uBarFrac'] as const
   const uniform = Object.fromEntries(names.map((name) => [name, gl.getUniformLocation(program, name)])) as
     Record<typeof names[number], WebGLUniformLocation | null>
   gl.uniform1i(uniform.uFront, 0)
@@ -404,7 +430,7 @@ function createRenderer(canvas: HTMLCanvasElement) {
       textures.push(handle)
       return { handle, ratio: width / height }
     },
-    draw(a: Texture, b: Texture, progress: number, width: number, height: number, x: number, y: number, hover: number, bend: number, pull: number, time: number, develop: number, floor: number, spread: number, peak: number, base: number) {
+    draw(a: Texture, b: Texture, progress: number, width: number, height: number, x: number, y: number, hover: number, bend: number, pull: number, time: number, develop: number, floor: number, spread: number, peak: number, base: number, barFrac: number) {
       // Most modern phones report a devicePixelRatio of 3; capping at 2 rendered
       // the canvas at well under native resolution there, blurring fine print
       // detail (grain, small scratches) that stayed sharp on lower-DPR desktops.
@@ -434,6 +460,7 @@ function createRenderer(canvas: HTMLCanvasElement) {
       gl.uniform1f(uniform.uSpread, spread)
       gl.uniform1f(uniform.uPeak, peak)
       gl.uniform1f(uniform.uBase, base)
+      gl.uniform1f(uniform.uBarFrac, barFrac)
       gl.drawArrays(gl.TRIANGLES, 0, vertices.length / 2)
     },
     dispose() {
@@ -471,6 +498,10 @@ export function mountSurface(
   // finish together: 0 the moment the first print appears, eased to 1 once and held
   // there for good, after which the shader's own presence==0 fast path takes back over.
   let settle = 0
+  // The debug coordinates readout's own real height in device-independent pixels,
+  // reported by that component once mounted/resized - 0 until then, which the
+  // shader treats as "no band to draw".
+  let barHeightPx = 0
   let raf = 0, last = 0, wheelTimer = 0, wheelStart = 0
   let idleTimer = 0, resumeAt = 0, paused = false
   let drift: { from: number; elapsed: number } | undefined
@@ -567,7 +598,8 @@ export function mountSurface(
       // A slight distortion, not the full strength a real touch can reach: the artwork
       // itself must stay the clear, recognizable thing throughout, not a separate warp.
       const presence = Math.max(hover, (1 - settle) * loadingTune.peak)
-      renderer.draw(first, b ?? first, progress, width, height, x, y, presence, bend, pull, now / 1000, settle, loadingTune.floor, loadingTune.spread, loadingTune.peak, loadingTune.base)
+      const barFrac = height ? clamp(barHeightPx / height, 0, 1) : 0
+      renderer.draw(first, b ?? first, progress, width, height, x, y, presence, bend, pull, now / 1000, settle, loadingTune.floor, loadingTune.spread, loadingTune.peak, loadingTune.base, barFrac)
       if (!visible) onRendering(visible = true)
     }
     // Keep redrawing at rest (not only while something is moving) so the animated
@@ -788,5 +820,10 @@ export function mountSurface(
     return { x, y, hover, bend, pull, velocity, position, settle }
   }
 
-  return { step, togglePlayback, dispose, getTelemetry }
+  function setBarHeight(px: number) {
+    barHeightPx = Math.max(0, px)
+    wake()
+  }
+
+  return { step, togglePlayback, dispose, getTelemetry, setBarHeight }
 }
