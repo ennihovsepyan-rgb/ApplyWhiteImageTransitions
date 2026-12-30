@@ -61,26 +61,6 @@ vec3 onPaper(vec4 ink) {
   return mix(vec3(1.0), ink.rgb, ink.a);
 }
 
-// A genuine screen-space blur, in UV units independent of content scale - unlike
-// sampling a coarser mip level, which only smooths away fine grain and leaves
-// large bold shapes (like the ticket's own lettering) just as legible, this
-// blurs everything, text included, the way an out-of-focus lens would.
-vec3 softBlur(sampler2D sheet, vec2 fit, vec2 point, float radius) {
-  vec2 toneUV = (point - 0.5) / fit + 0.5;
-  if (radius < 0.0008) return onPaper(textureLod(sheet, toneUV, 1.0));
-  vec3 sum = onPaper(textureLod(sheet, toneUV, 2.0)) * 2.0;
-  float total = 2.0;
-  const int taps = 12;
-  for (int i = 0; i < taps; i++) {
-    float angle = (float(i) / float(taps)) * 6.28318;
-    float jitter = 0.55 + 0.45 * hash(vec2(float(i) * 3.1, 11.0));
-    vec2 offset = vec2(cos(angle), sin(angle)) * radius * jitter;
-    sum += onPaper(textureLod(sheet, toneUV + offset, 2.0));
-    total += 1.0;
-  }
-  return sum / total;
-}
-
 // Grow new grain and tonal detail from each print's edge palette, not a mirrored image band.
 vec3 edgeTexture(sampler2D sheet, vec2 uv, float lod) {
   float edge = step(0.5, uv.y);
@@ -134,10 +114,8 @@ vec3 edgeTextureX(sampler2D sheet, vec2 uv, float lod) {
 // Apply White Image Transitions 1: defocus the print edges into a shared white field.
 // A viewport wider than the print's own frame extends the same grain sideways instead
 // of cropping it, mirroring the vertical treatment used on taller screens.
-vec3 printSample(sampler2D sheet, vec2 fit, vec2 point, float motion, float effect) {
+vec3 printAt(sampler2D sheet, vec2 fit, vec2 point, float motion, float effect, float lod) {
   vec2 uv = (point - 0.5) / fit + 0.5;
-  vec2 pixels = vec2(textureSize(sheet, 0));
-  float lod = log2(max(1.0, max(length(dFdx(uv) * pixels), length(dFdy(uv) * pixels))));
   bool extendX = fit.x < fit.y;
   float side = extendX ? min(uv.y, 1.0 - uv.y) : min(uv.x, 1.0 - uv.x);
   float mist = effect * (1.0 - smoothstep(0.0, mix(0.09, 0.16, motion), max(side, 0.0)));
@@ -145,6 +123,15 @@ vec3 printSample(sampler2D sheet, vec2 fit, vec2 point, float motion, float effe
     ? edgeTextureX(sheet, uv, lod + mist * mix(2.0, 4.3, motion))
     : edgeTexture(sheet, uv, lod + mist * mix(2.0, 4.3, motion));
   return mix(ink, vec3(1.0), mist);
+}
+
+float printLod(sampler2D sheet, vec2 fit, vec2 point) {
+  vec2 pixels = vec2(textureSize(sheet, 0)) * (point - 0.5) / fit;
+  return log2(max(1.0, max(length(dFdx(pixels)), length(dFdy(pixels)))));
+}
+
+vec3 printSample(sampler2D sheet, vec2 fit, vec2 point, float motion, float effect) {
+  return printAt(sheet, fit, point, motion, effect, printLod(sheet, fit, point));
 }
 
 // A soft two-octave scan grain tied to the print, plus a separate animated film-grain
@@ -185,9 +172,9 @@ vec3 applyYellowBand(vec3 base, vec2 uv, float strength, float barFrac) {
   // print, 1 once settled): the edge starts as soft as the rest of the loading
   // reveal, then draws itself in to a crisp line by the time everything else has
   // sharpened, instead of staying permanently soft or snapping to sharp in one step.
-  float feather = mix(featherSoft, 0.0015, smoothstep(0.0, 1.0, strength));
+  float feather = mix(featherSoft, 0.0001, smoothstep(0.0, 1.0, strength));
   float bleed = smoothstep(0.0, feather, barFrac - uv.y);
-  vec3 yellow = vec3(0.992, 0.878, 0.278);
+  vec3 yellow = vec3(1.0, 0.8745, 0.1255); // #FFDF20, Tailwind 4 yellow-300
   return mix(base, yellow, clamp(bleed * strength, 0.0, 1.0));
 }
 
@@ -223,6 +210,42 @@ float density(sampler2D sheet, vec2 point, vec2 fit) {
   return 1.0 - dot(paper, vec3(0.2126, 0.7152, 0.0722));
 }
 
+// The loading state of the same print. Every tap goes through printAt, so the paper
+// grown above and below the photo defocuses with it, and at focus 1 this is exactly
+// printSample: there is no second image to hand over to.
+vec3 developSample(sampler2D sheet, vec2 fit, vec2 point, float motion, float effect, float focus) {
+  float lod = printLod(sheet, fit, point);
+  if (focus >= 0.999) return printAt(sheet, fit, point, motion, effect, lod);
+  // Ink holds focus better than paper, which keeps EN30 legible from the first frame.
+  float ink = density(sheet, point, fit);
+  float radius = 0.055 * (1.0 - focus) * mix(1.0, 0.12, smoothstep(0.32, 0.72, ink));
+  float tapLod = mix(lod, max(lod, 2.0), smoothstep(0.0, 0.008, radius));
+  vec3 paper = printAt(sheet, fit, point, motion, effect, tapLod);
+  if (radius >= 0.0004) {
+    paper *= 2.0;
+    const int taps = 12;
+    for (int i = 0; i < taps; i++) {
+      float angle = (float(i) / float(taps)) * 6.28318;
+      float jitter = 0.55 + 0.45 * hash(vec2(float(i) * 3.1, 11.0));
+      vec2 offset = vec2(cos(angle), sin(angle)) * radius * jitter;
+      paper += printAt(sheet, fit, point + offset * fit, motion, effect, tapLod);
+    }
+    paper /= float(taps) + 2.0;
+  }
+  float resolving = smoothstep(0.0, 1.0, focus) * (1.0 - smoothstep(0.82, 1.0, focus));
+  float g1 = cloud(vUv * 180.0) - 0.5;
+  float g2 = cloud(vUv * 420.0 + 71.0) - 0.5;
+  paper = clamp(paper + (g1 * 0.035 + g2 * 0.02) * resolving, 0.0, 1.0);
+  return mix(vec3(1.0), paper, mix(max(uFloor, ink * 0.8), 1.0, focus));
+}
+
+// The page's 10% shade is applied here rather than by an element above the canvas, so
+// the yellow can sit on top of it (and of the grain) and land on its exact color.
+void finish(vec3 surface, float grainAmount) {
+  vec3 shaded = applyGrain(surface, vUv, grainAmount) * 0.9;
+  color = vec4(applyYellowBand(shaded, vUv, uDevelop, uBarFrac), 1.0);
+}
+
 void main() {
   float progress = uProgress;
   vec2 uv = vUv;
@@ -241,8 +264,7 @@ void main() {
   float light = mix(0.14, 1.0, outer);
   if (progress == 0.0 && uPresence == 0.0 && uTension == 0.0 && uPull == 0.0) {
     vec3 ink = printSample(uFront, uFrontFit, uv, 0.0, light);
-    ink = applyYellowBand(ink, uv, 1.0, uBarFrac);
-    color = vec4(applyGrain(ink, uv, 1.0), 1.0);
+    finish(ink, 1.0);
     return;
   }
   float travel = 4.0 * progress * (1.0 - progress);
@@ -272,50 +294,16 @@ void main() {
   float margin = 0.025 + travel * 0.17 + abs(uTension) * 0.034;
   float pointerLight = lens * (0.08 * uPresence + 0.08 * uPull);
 
+  // Regions come into focus at slightly different moments. That offset has to be gone by
+  // the time uDevelop arrives, or the late regions would snap the rest of the way.
+  float organic = cloud(uv * 3.1 + 11.0) - 0.5;
+  float focus = clamp(uDevelop + organic * uSpread * (1.0 - smoothstep(0.6, 1.0, uDevelop)), 0.0, 1.0);
+  float grainAmount = smoothstep(0.0, 1.0, focus);
+
   if (progress <= 0.0) {
     float coverage = mix(1.0, paperEdge(q, uFrontFit, margin, motion, 0.0, false), light);
-    vec3 paper = printSample(uFront, uFrontFit, q, motion, light);
-    float grainAmount = 1.0;
-    if (uDevelop < 0.999) {
-      // Blur and exposure resolve together, like a lens pulling focus while the
-      // print is still overexposed - the reference's own look, not two separate
-      // effects: one texture read whose blur amount AND brightness both ease
-      // with the same local value, while the very same distortion above is
-      // still letting go. One settling motion: once uDevelop reaches 1 this
-      // costs nothing further.
-      // Organic, non-uniform clearing: a coarse, large-scale noise field offsets
-      // the local develop point so different regions settle at slightly
-      // different moments, instead of one flat lift happening everywhere at once.
-      float organic = cloud(uv * 3.1 + 11.0) - 0.5;
-      float local = clamp(uDevelop + organic * uSpread, 0.0, 1.0);
-      // A real screen-space blur radius, not a mip level - this genuinely
-      // softens everything, bold lettering included, the way a real lens would.
-      // But the reference keeps its own UI text and grid lines perfectly crisp
-      // throughout, only the photographic content behind them ever blurs - for
-      // us the ticket's own lettering is baked into the very same print, so
-      // the radius itself is weighted down wherever the print's own ink is
-      // darkest, keeping EN30/SIN RETORNO relatively legible while the paper
-      // and photographic grain around it carries almost all of the blur.
-      float ink = density(uFront, q, uFrontFit);
-      float radius = mix(0.055, 0.0, local) * mix(1.0, 0.12, smoothstep(0.32, 0.72, ink));
-      vec3 blurred = softBlur(uFront, uFrontFit, q, radius);
-      // The reference's own blur phase is clean and almost grain-free; our
-      // paper's grain reads as part of the print resolving, not already sitting
-      // under a smooth blur, so it eases in alongside the same local value
-      // instead of being there - at full strength - from the very first frame.
-      grainAmount = smoothstep(0.0, 1.0, local);
-      float g1 = cloud(uv * 180.0) - 0.5;
-      float g2 = cloud(uv * 420.0 + 71.0) - 0.5;
-      blurred = clamp(blurred + (g1 * 0.035 + g2 * 0.02) * grainAmount, 0.0, 1.0);
-      // Floored just above 0 for the paper itself; the ink's own darkness sets
-      // its own floor higher, so the lettering reads as present and dark from
-      // the very first frame instead of resolving later like the background.
-      float revealAmount = mix(max(uFloor, ink * 0.8), 1.0, local);
-      vec3 lit = mix(vec3(1.0), blurred, revealAmount);
-      paper = mix(lit, paper, smoothstep(0.82, 1.0, local));
-    }
-    vec3 resting = applyYellowBand(mix(vec3(1.0), paperLight(paper, pointerLight * light), coverage), uv, uDevelop, uBarFrac);
-    color = vec4(applyGrain(resting, uv, grainAmount), 1.0);
+    vec3 paper = developSample(uFront, uFrontFit, q, motion, light, focus);
+    finish(mix(vec3(1.0), paperLight(paper, pointerLight * light), coverage), grainAmount);
     return;
   }
   float frontWeight = paperEdge(outgoing, uFrontFit, margin, motion, -0.10 * travel, true)
@@ -324,8 +312,11 @@ void main() {
                    * smoothstep(0.0, 0.68, progress);
   float coverage = 1.0 - (1.0 - frontWeight) * (1.0 - backWeight);
   float whiteLift = (pointerLight + travel * (0.16 + 0.32 * (1.0 - coverage))) * light;
-  vec3 front = printSample(uFront, uFrontFit, outgoing, motion, light);
-  vec3 back = printSample(uBack, uBackFit, incoming, motion, light);
+  // Autoplay or a swipe can start before loading ends, so both prints keep developing here.
+  vec3 front = developSample(uFront, uFrontFit, outgoing, motion, light, focus);
+  // Below 4% weight its blur can't be seen, and skipping it halves the cost of the first
+  // slide, which overlaps the end of loading.
+  vec3 back = developSample(uBack, uBackFit, incoming, motion, light, backWeight < 0.04 ? 1.0 : focus);
   float blend = backWeight / max(0.0001, frontWeight + backWeight);
   // At the center favor the stronger print instead of double-exposing its lettering, but
   // only where "outer" actually means the gentle side margins it was built for: a device
@@ -338,8 +329,7 @@ void main() {
   blend = mix(smoothstep(0.42, 0.58, blend), blend, blendGate);
   vec3 image = mix(front, back, blend);
   float protectedCoverage = mix(min(1.0, (frontWeight + backWeight) * 8.0), coverage, light);
-  vec3 crossfade = applyYellowBand(mix(vec3(1.0), paperLight(image, whiteLift), protectedCoverage), uv, uDevelop, uBarFrac);
-  color = vec4(applyGrain(crossfade, uv, 1.0), 1.0);
+  finish(mix(vec3(1.0), paperLight(image, whiteLift), protectedCoverage), grainAmount);
 }`
 
 const driftDuration = 3.6
@@ -507,28 +497,10 @@ export function mountSurface(
   // reported by that component once mounted/resized - 0 until then, which the
   // shader treats as "no band to draw".
   let barHeightPx = 0
-  // The fraction actually sent to the shader is eased toward barHeightPx/height
-  // rather than snapping straight to it (same pattern as every other driven value
-  // here, e.g. x/y/hover above): a stage-size reading that's transiently wrong
-  // during the iOS resize race would otherwise spike this ratio for a single
-  // frame, and because the yellow band is a real part of the shader's own tone
-  // mix rather than a flat color, a huge one-frame spike doesn't read as "band
-  // briefly too tall" - it reads as a smear of mixed-in yellow bleeding across
-  // whatever photographic content sat under the wrong UV range that frame. Easing
-  // it keeps the same mechanism but removes the single-frame jump that exposes it.
-  let barFrac = 0
   let raf = 0, last = 0, wheelTimer = 0, wheelStart = 0
   let idleTimer = 0, resumeAt = 0, paused = false
   let drift: { from: number; elapsed: number } | undefined
   let width = stage.clientWidth, height = stage.clientHeight
-  // The size actually used for drawing only ever takes a reading once it has held
-  // for a full quiet period (see resize()/render() above) - this is what makes that
-  // safe to wait for without ever hanging: the loop that checks it keeps ticking
-  // every frame regardless of whether a draw happens, so the moment the quiet
-  // period elapses the very next frame commits it.
-  let sizeSettled = false
-  let stableSince = performance.now()
-  const sizeQuietMs = 80
   let visible = false
   let drag: {
     id: number; x: number; y: number; start: number; origin: number
@@ -595,7 +567,6 @@ export function mountSurface(
     pull = ease(pull, drag?.axis && !staticMode ? 1 : 0, 10)
     const speed = clamp(velocity * 0.23, -1, 1)
     bend = ease(bend, speed, Math.abs(speed) > Math.abs(bend) ? 15 : 6)
-    if (!sizeSettled && now - stableSince >= sizeQuietMs) sizeSettled = true
 
     const floor = Math.floor(position)
     const frontIndex = wrap(floor, count)
@@ -604,18 +575,7 @@ export function mountSurface(
     const b = slots[backIndex]
     const first = a ?? b ?? slots.find(Boolean)
     const progress = !staticMode && a && b && count > 1 ? position - floor : 0
-    // Guards against a real iOS Safari race: right after a fresh load, the browser's
-    // dynamic toolbar can still be animating away, so the stage element can report
-    // several different clientWidth/clientHeight values in quick succession before
-    // layout actually settles. A single plausible-looking reading isn't enough to
-    // trust - a mid-animation value can easily be "real" by any size threshold and
-    // still be wrong, which would size the canvas's own pixel buffer to that wrong
-    // value, then have CSS stretch it to the real display size: evenly spaced
-    // vertical stretch bands, visible until the next correction arrives. So instead
-    // of drawing on the first plausible reading, sizeSettled (set in resize(),
-    // below) only goes true once a reading has held for a full quiet period with no
-    // further change - the draw call below simply waits for that.
-    if (renderer && first && sizeSettled && (visible || a || images[wrap(floor, count)]?.complete)) {
+    if (renderer && first && width && height && (visible || a || images[wrap(floor, count)]?.complete)) {
       // Eases 0 -> 1 the moment there's a print to show (ease() itself snaps
       // straight to 1 in reduced-motion mode); stays at 1 forever after, so
       // this costs nothing once the loading touch has settled once.
@@ -623,8 +583,7 @@ export function mountSurface(
       // A slight distortion, not the full strength a real touch can reach: the artwork
       // itself must stay the clear, recognizable thing throughout, not a separate warp.
       const presence = Math.max(hover, (1 - settle) * loadingTune.peak)
-      const wantedBarFrac = height ? clamp(barHeightPx / height, 0, 1) : 0
-      barFrac = ease(barFrac, wantedBarFrac, 10)
+      const barFrac = clamp(barHeightPx / height, 0, 1)
       renderer.draw(first, b ?? first, progress, width, height, x, y, presence, bend, pull, now / 1000, settle, loadingTune.floor, loadingTune.spread, loadingTune.peak, loadingTune.base, barFrac)
       if (!visible) onRendering(visible = true)
     }
@@ -784,14 +743,8 @@ export function mountSurface(
     }
   }
   function resize() {
-    const w = stage.clientWidth
-    const h = stage.clientHeight
-    if (w !== width || h !== height) {
-      width = w
-      height = h
-      sizeSettled = false
-      stableSince = performance.now()
-    }
+    width = stage.clientWidth
+    height = stage.clientHeight
     wake()
   }
   function lost(event: Event) {

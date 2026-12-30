@@ -393,7 +393,7 @@ export default function App() {
         aria-hidden="true"
         className={`pointer-events-none absolute inset-0 block size-full ${rendering ? '' : 'invisible'}`}
       />
-      <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-black/10" />
+      {!rendering && <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-black/10" />}
     </main>
     <footer ref={footer} id="app-footer" aria-label="Artwork controls" className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex flex-wrap items-end justify-between gap-x-1 pr-[max(0px,env(safe-area-inset-right))] pl-[max(0px,env(safe-area-inset-left))] pb-[max(4px,env(safe-area-inset-bottom))] lg:pb-[17px] lg:pr-[12px] lg:pl-[12px] lg:pt-0 font-mono text-[clamp(9px,2.45vw,12px)] leading-[0.98] tracking-[-0.025em] text-white uppercase mix-blend-difference">
       {artworkSteps.filter(({ direction }) => direction < 0).map(({ direction, label, icon }) => (
