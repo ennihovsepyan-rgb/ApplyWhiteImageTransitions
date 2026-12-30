@@ -174,7 +174,10 @@ const artworkSteps = [
   { direction: 1, label: 'Next', icon: '→' },
 ] as const
 
-function EventOverlay() {
+// Set from the first paint so the text never flashes sharp before its fade starts.
+const unrevealed = { filter: 'blur(6px)', opacity: 0.2 }
+
+function EventOverlay({ headerRef }: { headerRef: React.RefObject<HTMLElement | null> }) {
   const [logoFailed, setLogoFailed] = useState(false)
   // The logo is 3 separate SVG files; each pops in the instant its own request
   // finishes, so showing them as they arrive reads as the logo loading in broken
@@ -221,7 +224,7 @@ function EventOverlay() {
         className="pointer-events-none absolute z-10 backdrop-blur-md [mask-composite:intersect] [mask-image:linear-gradient(to_right,transparent,black_24px,black_calc(100%_-_24px),transparent),linear-gradient(to_bottom,transparent,black_16px,black_calc(100%_-_16px),transparent)]"
       />
     )}
-    <header className="pointer-events-none absolute inset-x-0 top-0 z-20 grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-[0.65em] pr-[max(4px,env(safe-area-inset-right))] pl-[max(4px,env(safe-area-inset-left))] pt-[max(clamp(14px,5vw,32px),env(safe-area-inset-top))] lg:pt-[32px] lg:pr-4 lg:pl-4 lg:pb-0 font-mono text-[clamp(9px,2.45vw,12px)] leading-[0.98] font-normal tracking-[-0.025em] text-white uppercase mix-blend-difference">
+    <header ref={headerRef} style={unrevealed} className="pointer-events-none absolute inset-x-0 top-0 z-20 grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-[0.65em] pr-[max(4px,env(safe-area-inset-right))] pl-[max(4px,env(safe-area-inset-left))] pt-[max(clamp(14px,5vw,32px),env(safe-area-inset-top))] lg:pt-[32px] lg:pr-4 lg:pl-4 lg:pb-0 font-mono text-[clamp(9px,2.45vw,12px)] leading-[0.98] font-normal tracking-[-0.025em] text-white uppercase mix-blend-difference">
       {storyOpen ? (
         <section ref={story} id="ticket-story" aria-label="Ticket design story" className="col-span-2 col-start-1 row-start-1 min-w-0">
           <p className="before:float-right before:h-[1lh] before:w-13 before:content-['']">My phone was stolen. I spent half the year in Spanish banks. One of them handed me a ticket numbered EN30.</p>
@@ -280,6 +283,7 @@ function EventOverlay() {
 export default function App() {
   const stage = useRef<HTMLElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
+  const header = useRef<HTMLElement>(null)
   const footer = useRef<HTMLElement>(null)
   const surface = useRef<ReturnType<typeof mountSurface> | null>(null)
   const [viewportHeight, setViewportHeight] = useState<number | null>(
@@ -336,18 +340,24 @@ export default function App() {
     }
   }, [])
 
-  // Blurs the footer in on the same develop clock as the artwork's own reveal, then
-  // settles to fully sharp once loading finishes - applied only to the footer, not
-  // the header, logo, debug bar or artwork, which stay sharp throughout.
+  // The header and footer come into focus on the artwork's own loading clock. If there is
+  // still no artwork after 700ms (slow network, no WebGL) they stop waiting for it: the
+  // date and location have to be readable either way.
   useEffect(() => {
-    let frame: number
-    const tick = () => {
-      const settle = surface.current?.getTelemetry().settle ?? 1
-      if (footer.current) {
-        footer.current.style.filter = `blur(${(1 - settle) * 6}px)`
-        footer.current.style.opacity = `${0.2 + settle * 0.8}`
+    const start = performance.now()
+    let frame = 0, last = start, shown = 0
+    const tick = (now: number) => {
+      const settle = surface.current?.getTelemetry().settle ?? 0
+      if (now - start > 700) shown += (1 - shown) * (1 - Math.exp(-3.2 * Math.max(0, now - last) / 1000))
+      last = now
+      shown = Math.max(shown, settle)
+      const done = shown > 0.999
+      for (const element of [header.current, footer.current]) {
+        if (!element) continue
+        element.style.filter = done ? '' : `blur(${(1 - shown) * 6}px)`
+        element.style.opacity = done ? '' : `${0.2 + shown * 0.8}`
       }
-      frame = requestAnimationFrame(tick)
+      if (!done) frame = requestAnimationFrame(tick)
     }
     frame = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(frame)
@@ -362,7 +372,7 @@ export default function App() {
     style={viewportHeight ? { height: `${viewportHeight}px` } : undefined}
   >
     <DebugOverlay surfaceRef={surface} />
-    <EventOverlay />
+    <EventOverlay headerRef={header} />
     <main
       id="ticket-artwork"
       ref={stage}
@@ -395,7 +405,7 @@ export default function App() {
       />
       {!rendering && <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-black/10" />}
     </main>
-    <footer ref={footer} id="app-footer" aria-label="Artwork controls" className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex flex-wrap items-end justify-between gap-x-1 pr-[max(0px,env(safe-area-inset-right))] pl-[max(0px,env(safe-area-inset-left))] pb-[max(4px,env(safe-area-inset-bottom))] lg:pb-[17px] lg:pr-[12px] lg:pl-[12px] lg:pt-0 font-mono text-[clamp(9px,2.45vw,12px)] leading-[0.98] tracking-[-0.025em] text-white uppercase mix-blend-difference">
+    <footer ref={footer} style={unrevealed} id="app-footer" aria-label="Artwork controls" className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex flex-wrap items-end justify-between gap-x-1 pr-[max(0px,env(safe-area-inset-right))] pl-[max(0px,env(safe-area-inset-left))] pb-[max(4px,env(safe-area-inset-bottom))] lg:pb-[17px] lg:pr-[12px] lg:pl-[12px] lg:pt-0 font-mono text-[clamp(9px,2.45vw,12px)] leading-[0.98] tracking-[-0.025em] text-white uppercase mix-blend-difference">
       {artworkSteps.filter(({ direction }) => direction < 0).map(({ direction, label, icon }) => (
         <button
           key={direction}
