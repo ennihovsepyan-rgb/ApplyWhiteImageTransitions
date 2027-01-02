@@ -375,7 +375,10 @@ function createRenderer(canvas: HTMLCanvasElement) {
     gl.deleteProgram(program)
     return null
   }
-  const vertices = new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1])
+  // One triangle larger than the screen, not two that meet: a pair shares an edge running
+  // from the top left corner to the bottom right, and that edge can show as a thin seam on
+  // phone GPUs. All the distortion happens per pixel, so nothing else depends on the shape.
+  const vertices = new Float32Array([-1, -1, 3, -1, -1, 3])
 
   gl.useProgram(program)
   gl.bindBuffer(gl.ARRAY_BUFFER, mesh)
