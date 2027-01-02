@@ -1,16 +1,19 @@
 const vertex = `#version 300 es
 in vec2 aPoint;
-out vec2 vUv;
 
 void main() {
-  vUv = vec2(aPoint.x, -aPoint.y) * 0.5 + 0.5;
   gl_Position = vec4(aPoint, 0.0, 1.0);
 }`
 
 const fragment = `#version 300 es
 precision highp float;
-in vec2 vUv;
 out vec4 color;
+// Canvas size in device pixels. Position and sharpness are both worked out from the pixel's
+// own coordinate, never from anything interpolated or differenced across the geometry
+// (varyings, dFdx, dFdy): an iPhone GPU got those wrong along a diagonal, which drew a
+// thin line of fully blurred pixels over the artwork.
+uniform vec2 uSize;
+vec2 vUv;
 uniform sampler2D uFront;
 uniform sampler2D uBack;
 uniform vec2 uFrontFit;
@@ -125,13 +128,10 @@ vec3 printAt(sampler2D sheet, vec2 fit, vec2 point, float motion, float effect, 
   return mix(ink, vec3(1.0), mist);
 }
 
-float printLod(sampler2D sheet, vec2 fit, vec2 point) {
-  vec2 pixels = vec2(textureSize(sheet, 0)) * (point - 0.5) / fit;
-  return log2(max(1.0, max(length(dFdx(pixels)), length(dFdy(pixels)))));
-}
-
-vec3 printSample(sampler2D sheet, vec2 fit, vec2 point, float motion, float effect) {
-  return printAt(sheet, fit, point, motion, effect, printLod(sheet, fit, point));
+// acrossX and acrossY are how far the sampled point moves from this pixel to the next one.
+float printLod(sampler2D sheet, vec2 fit, vec2 acrossX, vec2 acrossY) {
+  vec2 pixels = vec2(textureSize(sheet, 0)) / fit;
+  return log2(max(1.0, max(length(acrossX * pixels), length(acrossY * pixels))));
 }
 
 // A soft two-octave scan grain tied to the print, plus a separate animated film-grain
@@ -212,9 +212,8 @@ float density(sampler2D sheet, vec2 point, vec2 fit) {
 
 // The loading state of the same print. Every tap goes through printAt, so the paper
 // grown above and below the photo defocuses with it, and at focus 1 this is exactly
-// printSample: there is no second image to hand over to.
-vec3 developSample(sampler2D sheet, vec2 fit, vec2 point, float motion, float effect, float focus) {
-  float lod = printLod(sheet, fit, point);
+// printAt: there is no second image to hand over to.
+vec3 developSample(sampler2D sheet, vec2 fit, vec2 point, float lod, float motion, float effect, float focus) {
   if (focus >= 0.999) return printAt(sheet, fit, point, motion, effect, lod);
   // Ink holds focus better than paper, which keeps EN30 legible from the first frame.
   float ink = density(sheet, point, fit);
@@ -246,34 +245,48 @@ void finish(vec3 surface, float grainAmount) {
   color = vec4(applyYellowBand(shaded, vUv, uDevelop, uBarFrac), 1.0);
 }
 
-void main() {
+// Keep the full reference effect at the sides, with a wide, gently eased protection zone around the type.
+// A print narrower than the viewport (desktop) extends sideways instead of vertically;
+// the guards below only switch on an axis that is actually being extended, so a
+// viewport matching the print's own aspect behaves exactly as before.
+float outerAt(vec2 p, out float horizontalExtension, out float verticalExtension) {
+  float ticketHeight = mix(uFrontFit.y, uBackFit.y, uProgress);
+  float ticketWidth = mix(uFrontFit.x, uBackFit.x, uProgress);
+  verticalExtension = ticketHeight < 0.999 ? smoothstep(0.38, 0.56, abs(p.y) / ticketHeight) : 0.0;
+  horizontalExtension = ticketWidth < 0.999 ? smoothstep(0.38, 0.56, abs(p.x) / ticketWidth) : 0.0;
+  return max(smoothstep(0.25, 0.45, abs(p.x)), max(verticalExtension, horizontalExtension));
+}
+
+float lensAt(vec2 delta) {
+  return exp(-dot(delta, delta) * 12.0);
+}
+
+// How dark the blurred prints are under a point; the distortion leans on it. The print
+// that is not showing yet is skipped.
+float inkAt(vec2 uv) {
+  float ink = density(uFront, uv, uFrontFit);
+  return uProgress > 0.0 ? mix(ink, density(uBack, uv, uBackFit), uProgress) : ink;
+}
+
+// Whether a point is on both photos themselves rather than on the paper grown around them.
+bool onPhoto(vec2 uv) {
+  vec2 a = abs(uv - 0.5) / uFrontFit;
+  vec2 b = abs(uv - 0.5) / uBackFit;
+  return max(a.y, b.y) < 0.47 && max(a.x, b.x) < 0.5 || max(a.x, b.x) < 0.47 && max(a.y, b.y) < 0.5;
+}
+
+// Where the distortion sends a point of the screen: onto the print that is leaving and onto
+// the one arriving. At rest (progress 0) outgoing is simply the distorted point.
+void warpAt(vec2 uv, float ink, out vec2 outgoing, out vec2 incoming) {
   float progress = uProgress;
-  vec2 uv = vUv;
   vec2 p = uv - 0.5;
-  // Keep the full reference effect at the sides, with a wide, gently eased protection zone around the type.
-  // A print narrower than the viewport (desktop) extends sideways instead of vertically;
-  // the guards below only switch on an axis that is actually being extended, so a
-  // viewport matching the print's own aspect behaves exactly as before.
-  float ticketHeight = mix(uFrontFit.y, uBackFit.y, progress);
-  float ticketWidth = mix(uFrontFit.x, uBackFit.x, progress);
-  float verticalExtension = ticketHeight < 0.999 ? smoothstep(0.38, 0.56, abs(p.y) / ticketHeight) : 0.0;
-  float horizontalExtension = ticketWidth < 0.999 ? smoothstep(0.38, 0.56, abs(p.x) / ticketWidth) : 0.0;
-  float extension = max(verticalExtension, horizontalExtension);
-  float outer = max(smoothstep(0.25, 0.45, abs(p.x)), extension);
-  float warp = mix(0.06, 1.0, outer);
-  float light = mix(0.14, 1.0, outer);
-  if (progress == 0.0 && uPresence == 0.0 && uTension == 0.0 && uPull == 0.0) {
-    vec3 ink = printSample(uFront, uFrontFit, uv, 0.0, light);
-    finish(ink, 1.0);
-    return;
-  }
+  float horizontalExtension, verticalExtension;
+  float warp = mix(0.06, 1.0, outerAt(p, horizontalExtension, verticalExtension));
   float travel = 4.0 * progress * (1.0 - progress);
-  vec2 pointer = vec2(uPointer.x, -uPointer.y) * 0.5 + 0.5;
-  vec2 delta = uv - pointer;
-  float lens = exp(-dot(delta, delta) * 12.0);
+  vec2 delta = uv - (vec2(uPointer.x, -uPointer.y) * 0.5 + 0.5);
+  float lens = lensAt(delta);
   float interior = mix(4.0 * uv.x * (1.0 - uv.x), 0.65, horizontalExtension)
                   * mix(4.0 * uv.y * (1.0 - uv.y), 0.65, verticalExtension);
-  float ink = mix(density(uFront, uv, uFrontFit), density(uBack, uv, uBackFit), progress);
   float strength = travel * 0.85 + uPresence * 0.31 + uPull * 0.23 + abs(uTension) * 0.14;
 
   float edge = smoothstep(0.0, 0.52, abs(p.x));
@@ -288,8 +301,35 @@ void main() {
   float sweep = 0.67;
   float bow = sin(p.y * 3.3 + ink * 1.7) * travel * 0.065 * warp;
   float vertical = 0.035 * travel * p.y * warp;
-  vec2 outgoing = q + vec2(sweep * progress + bow, vertical);
-  vec2 incoming = q - vec2(sweep * (1.0 - progress) - bow, vertical);
+  outgoing = q + vec2(sweep * progress + bow, vertical);
+  incoming = q - vec2(sweep * (1.0 - progress) - bow, vertical);
+}
+
+void main() {
+  vUv = vec2(gl_FragCoord.x, uSize.y - gl_FragCoord.y) / uSize;
+  float progress = uProgress;
+  vec2 uv = vUv;
+  vec2 stepX = vec2(1.0 / uSize.x, 0.0);
+  vec2 stepY = vec2(0.0, 1.0 / uSize.y);
+  float horizontalExtension, verticalExtension;
+  float outer = outerAt(uv - 0.5, horizontalExtension, verticalExtension);
+  float light = mix(0.14, 1.0, outer);
+  if (progress == 0.0 && uPresence == 0.0 && uTension == 0.0 && uPull == 0.0) {
+    vec3 ink = printAt(uFront, uFrontFit, uv, 0.0, light, printLod(uFront, uFrontFit, stepX, stepY));
+    finish(ink, 1.0);
+    return;
+  }
+  float travel = 4.0 * progress * (1.0 - progress);
+  float lens = lensAt(uv - (vec2(uPointer.x, -uPointer.y) * 0.5 + 0.5));
+  vec2 outgoing, incoming, outgoingX, incomingX, outgoingY, incomingY;
+  // The grown paper is costly to read and has no detail to keep sharp, so there the
+  // neighbouring pixels reuse this pixel's ink.
+  float ink = inkAt(uv);
+  bool detailed = onPhoto(uv);
+  warpAt(uv, ink, outgoing, incoming);
+  warpAt(uv + stepX, detailed ? inkAt(uv + stepX) : ink, outgoingX, incomingX);
+  warpAt(uv + stepY, detailed ? inkAt(uv + stepY) : ink, outgoingY, incomingY);
+  float frontLod = printLod(uFront, uFrontFit, outgoingX - outgoing, outgoingY - outgoing);
   float motion = clamp(travel * 0.94 + uPresence * 0.23 + uPull * 0.17 + abs(uTension) * 0.24, 0.0, 1.0);
   float margin = 0.025 + travel * 0.17 + abs(uTension) * 0.034;
   float pointerLight = lens * (0.08 * uPresence + 0.08 * uPull);
@@ -301,8 +341,8 @@ void main() {
   float grainAmount = smoothstep(0.0, 1.0, focus);
 
   if (progress <= 0.0) {
-    float coverage = mix(1.0, paperEdge(q, uFrontFit, margin, motion, 0.0, false), light);
-    vec3 paper = developSample(uFront, uFrontFit, q, motion, light, focus);
+    float coverage = mix(1.0, paperEdge(outgoing, uFrontFit, margin, motion, 0.0, false), light);
+    vec3 paper = developSample(uFront, uFrontFit, outgoing, frontLod, motion, light, focus);
     finish(mix(vec3(1.0), paperLight(paper, pointerLight * light), coverage), grainAmount);
     return;
   }
@@ -313,10 +353,11 @@ void main() {
   float coverage = 1.0 - (1.0 - frontWeight) * (1.0 - backWeight);
   float whiteLift = (pointerLight + travel * (0.16 + 0.32 * (1.0 - coverage))) * light;
   // Autoplay or a swipe can start before loading ends, so both prints keep developing here.
-  vec3 front = developSample(uFront, uFrontFit, outgoing, motion, light, focus);
+  vec3 front = developSample(uFront, uFrontFit, outgoing, frontLod, motion, light, focus);
   // Below 4% weight its blur can't be seen, and skipping it halves the cost of the first
   // slide, which overlaps the end of loading.
-  vec3 back = developSample(uBack, uBackFit, incoming, motion, light, backWeight < 0.04 ? 1.0 : focus);
+  float backLod = printLod(uBack, uBackFit, incomingX - incoming, incomingY - incoming);
+  vec3 back = developSample(uBack, uBackFit, incoming, backLod, motion, light, backWeight < 0.04 ? 1.0 : focus);
   float blend = backWeight / max(0.0001, frontWeight + backWeight);
   // At the center favor the stronger print instead of double-exposing its lettering, but
   // only where "outer" actually means the gentle side margins it was built for: a device
@@ -325,6 +366,7 @@ void main() {
   // that term stays near zero across almost the whole image, and its swap band (even a
   // wide one) still produces a vertical seam wherever the two prints' weights happen to
   // cross. Bypass the swap there and keep the natural double-exposure blend throughout.
+  float ticketWidth = mix(uFrontFit.x, uBackFit.x, progress);
   float blendGate = ticketWidth < 0.999 ? outer : 1.0;
   blend = mix(smoothstep(0.42, 0.58, blend), blend, blendGate);
   vec3 image = mix(front, back, blend);
@@ -375,9 +417,7 @@ function createRenderer(canvas: HTMLCanvasElement) {
     gl.deleteProgram(program)
     return null
   }
-  // One triangle larger than the screen, not two that meet: a pair shares an edge running
-  // from the top left corner to the bottom right, and that edge can show as a thin seam on
-  // phone GPUs. All the distortion happens per pixel, so nothing else depends on the shape.
+  // One triangle larger than the screen, so the geometry has no edge of its own inside it.
   const vertices = new Float32Array([-1, -1, 3, -1, -1, 3])
 
   gl.useProgram(program)
@@ -386,7 +426,7 @@ function createRenderer(canvas: HTMLCanvasElement) {
   const point = gl.getAttribLocation(program, 'aPoint')
   gl.enableVertexAttribArray(point)
   gl.vertexAttribPointer(point, 2, gl.FLOAT, false, 0, 0)
-  const names = ['uPointer', 'uPresence', 'uTension', 'uPull', 'uFront', 'uBack', 'uFrontFit', 'uBackFit', 'uProgress', 'uTime', 'uDevelop', 'uFloor', 'uSpread', 'uPeak', 'uBase', 'uBarFrac'] as const
+  const names = ['uPointer', 'uPresence', 'uTension', 'uPull', 'uFront', 'uBack', 'uFrontFit', 'uBackFit', 'uProgress', 'uTime', 'uDevelop', 'uFloor', 'uSpread', 'uPeak', 'uBase', 'uBarFrac', 'uSize'] as const
   const uniform = Object.fromEntries(names.map((name) => [name, gl.getUniformLocation(program, name)])) as
     Record<typeof names[number], WebGLUniformLocation | null>
   gl.uniform1i(uniform.uFront, 0)
@@ -441,6 +481,7 @@ function createRenderer(canvas: HTMLCanvasElement) {
       }
       gl.viewport(0, 0, w, h)
       gl.clear(gl.COLOR_BUFFER_BIT)
+      gl.uniform2f(uniform.uSize, w, h)
       gl.uniform2f(uniform.uPointer, x, y)
       gl.uniform1f(uniform.uPresence, hover)
       gl.uniform1f(uniform.uTension, bend)
